@@ -142,6 +142,7 @@ void ClientConnection::connectHandshake(int fd, et::ConnectResponse* response,
   et::ConnectRequest request;
   request.set_clientid(id);
   request.set_version(PROTOCOL_VERSION);
+  request.set_clientsoftware("et/" ET_VERSION);
   request.set_resetintent(resetIntent);
   request.set_supportschallenge(true);
   socketHandler->writeProto(fd, request, true);
@@ -162,6 +163,8 @@ void ClientConnection::connectHandshake(int fd, et::ConnectResponse* response,
   et::ConnectResponse challengeOrResponse =
       socketHandler->readProto<et::ConnectResponse>(
           fd, true, SocketHandler::MAX_HANDSHAKE_PROTO_LENGTH);
+  VLOG(1) << "serverSoftware="
+          << softwareForLog(challengeOrResponse.serversoftware());
   if (!challengeOrResponse.has_authchallenge()) {
     // Legacy handshake for peers without the challenge capability. Remove at
     // the next PROTOCOL_VERSION bump. A reattaching client must not accept an

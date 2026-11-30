@@ -128,6 +128,7 @@ ConnectResponse authenticateKnownClient(
 
   const ConnectResponse challenge = handler->readProto<ConnectResponse>(
       fd, true, SocketHandler::MAX_HANDSHAKE_PROTO_LENGTH);
+  REQUIRE(challenge.serversoftware() == "et/" ET_VERSION);
   REQUIRE(challenge.has_authchallenge());
   REQUIRE(challenge.authchallenge().size() ==
           CryptoHandler::AUTH_CHALLENGE_BYTES);
@@ -308,6 +309,7 @@ TEST_CASE("ClientConnection completes handshake over socketpair",
 
   std::thread server([&]() {
     auto request = handler->readProto<ConnectRequest>(fds[1], true);
+    REQUIRE(request.clientsoftware() == "et/" ET_VERSION);
     REQUIRE(request.clientid() == "client-id");
     REQUIRE(request.version() == PROTOCOL_VERSION);
     REQUIRE(request.supportschallenge());
@@ -769,6 +771,7 @@ TEST_CASE("ServerConnection responds to known and unknown clients",
   auto versionResponse =
       handler->readProto<ConnectResponse>(versionPair[0], true);
   REQUIRE(versionResponse.status() == MISMATCHED_PROTOCOL);
+  REQUIRE(versionResponse.serversoftware() == "et/" ET_VERSION);
   REQUIRE_FALSE(versionResponse.has_authchallenge());
   handler->close(versionPair[0]);
   handler->close(versionPair[1]);
@@ -784,6 +787,7 @@ TEST_CASE("ServerConnection responds to known and unknown clients",
   auto knownClientResponse =
       authenticateKnownClient(handler, secondPair[0], "client-one", clientKey);
   REQUIRE(knownClientResponse.status() == NEW_CLIENT);
+  REQUIRE(knownClientResponse.serversoftware() == "et/" ET_VERSION);
 
   serverThread.join();
   REQUIRE(server.newClientCalled);

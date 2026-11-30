@@ -448,6 +448,19 @@ inline int replaceAll(std::string& str, const std::string& from,
   return retval;
 }
 
+// Keep peer-supplied software identifiers printable and bounded in logs.
+inline std::string softwareForLog(const std::string& software) {
+  if (software.empty()) return "unknown";
+  constexpr size_t kMaxSoftwareBytes = 128;
+  std::string value = software.substr(0, kMaxSoftwareBytes);
+  for (char& c : value) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (byte < 0x20 || byte >= 0x7f) c = '?';
+  }
+  if (value.size() < software.size()) value += "...";
+  return value;
+}
+
 // A peer sent a packet that fails authentication, has an unexpected type, or
 // has an unparsable payload.
 class MalformedPacketError : public std::runtime_error {
