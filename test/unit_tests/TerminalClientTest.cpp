@@ -9,6 +9,7 @@
 
 #include "FakeConsole.hpp"
 #include "FakeSshSetupHandler.hpp"
+#include "TcpSocketHandler.hpp"
 #include "TerminalServer.hpp"
 #include "UserTerminalHandler.hpp"
 #endif
@@ -320,5 +321,344 @@ TEST_CASE("TerminalClient reconnects after an unknown server packet type",
   requireEventually([&]() { return session.console->hasTerminalData(); }, 30,
                     "terminal output after the unknown packet");
   REQUIRE(session.console->getTerminalData(5) == "after");
+}
+
+namespace {
+string buildX11Setup(const string& cookie) {
+  string setup(12, '\0');
+  setup[0] = 'l';
+  setup[2] = 11;
+  setup[6] = sizeof(X11AuthProtocol) - 1;
+  setup[8] = X11CookieSize;
+  setup += X11AuthProtocol;
+  setup += string(2, '\0');
+  setup += cookie;
+  return setup;
+}
+
+string readExactFromFd(SocketHandler& handler, int fd, size_t count,
+                       int timeoutMs = 5000) {
+  string result;
+  auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+  while (result.size() < count && std::chrono::steady_clock::now() < deadline) {
+    char buf[256];
+    ssize_t n =
+        handler.read(fd, buf, std::min(sizeof(buf), count - result.size()));
+    if (n > 0) {
+      result.append(buf, static_cast<size_t>(n));
+    } else if (n == 0) {
+      break;
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+  return result;
+}
+}  // namespace
+
+TEST_CASE(
+    "TerminalClient X11 forwarding rewrites cookies and survives reconnect",
+    "[TerminalClient][X11]") {
+  EnvVarGuard displayGuard("DISPLAY", "");
+  EnvVarGuard xauthGuard("XAUTHORITY", "");
+
+  AgentProxySession session;
+
+  // Local mock X11 server listening on a Unix domain socket.
+  PipeSocketHandler localX11SocketHandler;
+  SocketEndpoint localX11Endpoint;
+  localX11Endpoint.set_name(session.pipeDirectory + "/X0");
+  auto listenFds = localX11SocketHandler.listen(localX11Endpoint);
+  REQUIRE(listenFds.size() == 1);
+  const int localListenFd = *listenFds.begin();
+
+  X11Forward x11;
+  x11.endpoint = localX11Endpoint;
+  x11.destination =
+      string(X11ForwardPrefix) + genRandomAlphaNum(X11ForwardTokenSize);
+  x11.localCookie = "LOCALCOOKIE12345";
+  x11.proxyCookie = "PROXYCOOKIE67890";
+  x11.screen = 2;
+
+  string xauthPath;
+  string xauthDir;
+
+  {
+    session.console = make_shared<FakeConsole>(session.consoleSocketHandler);
+    session.client = make_shared<TestTerminalClient>(
+        session.clientSocketHandler, session.clientPipeSocketHandler,
+        session.serverEndpoint, session.id, session.passkey, session.console,
+        false, "", "", false, "", MAX_CLIENT_KEEP_ALIVE_DURATION,
+        vector<pair<string, string>>(), /*noPty=*/false, /*command=*/"",
+        vector<string>(), /*stdioForward=*/"", /*maxConnectAttempts=*/3,
+        /*resumeSavedSession=*/false, std::function<bool()>{},
+        std::function<bool(const string&)>{}, nullopt, /*noShell=*/false,
+        /*exitOnForwardFailure=*/false, vector<string>{}, x11);
+    session.clientThread = thread([&]() { session.client->run("", false); });
+    requireEventually([&]() { return session.console->isSetup(); }, 30,
+                      "console setup");
+    requireEventually([&]() { return session.fakeUserTerminal->isSetup(); }, 30,
+                      "user terminal setup");
+
+    // Verify DISPLAY and XAUTHORITY set by TerminalServer.
+    const char* dispEnv = ::getenv("DISPLAY");
+    const char* xauthEnv = ::getenv("XAUTHORITY");
+    REQUIRE(dispEnv != nullptr);
+    REQUIRE(xauthEnv != nullptr);
+    const string displayStr(dispEnv);
+    xauthPath = xauthEnv;
+    xauthDir = fs::path(xauthPath).parent_path().string();
+
+    REQUIRE(displayStr.rfind("127.0.0.1:", 0) == 0);
+    const auto dotPos = displayStr.find('.', 10);
+    REQUIRE(dotPos != string::npos);
+    const int displayNum = std::stoi(displayStr.substr(10, dotPos - 10));
+    CHECK(displayStr.substr(dotPos + 1) == "2");
+
+    // Verify XAUTHORITY permissions and wire format.
+    struct stat fileSt {};
+    REQUIRE(::stat(xauthPath.c_str(), &fileSt) == 0);
+    CHECK((fileSt.st_mode & 0777) == 0400);
+    struct stat dirSt {};
+    REQUIRE(::stat(xauthDir.c_str(), &dirSt) == 0);
+    CHECK((dirSt.st_mode & 0777) == 0711);
+
+    std::ifstream authFile(xauthPath, std::ios::binary);
+    REQUIRE(authFile.good());
+    const string authBytes((std::istreambuf_iterator<char>(authFile)),
+                           std::istreambuf_iterator<char>());
+    string expectedAuth;
+    expectedAuth.push_back(static_cast<char>(0xff));
+    expectedAuth.push_back(static_cast<char>(0xff));
+    auto appendField = [&](const string& f) {
+      expectedAuth.push_back(static_cast<char>(f.size() >> 8));
+      expectedAuth.push_back(static_cast<char>(f.size() & 0xff));
+      expectedAuth += f;
+    };
+    appendField("");
+    appendField(std::to_string(displayNum));
+    appendField(X11AuthProtocol);
+    appendField(x11.proxyCookie);
+    CHECK(authBytes == expectedAuth);
+
+    // Connect a simulated remote X11 client to 127.0.0.1:(6000 + displayNum).
+    TcpSocketHandler tcp;
+    SocketEndpoint remoteDisplay;
+    remoteDisplay.set_name("127.0.0.1");
+    remoteDisplay.set_port(6000 + displayNum);
+    int remoteAppFd = tcp.connect(remoteDisplay);
+    REQUIRE(remoteAppFd >= 0);
+
+    // Send X11 setup with proxyCookie + payload.
+    const string setupWithProxy = buildX11Setup(x11.proxyCookie) + "ping1";
+    const string expectedLocal = buildX11Setup(x11.localCookie) + "ping1";
+    tcp.writeAllOrThrow(remoteAppFd, setupWithProxy.data(),
+                        setupWithProxy.size(), false);
+
+    // Accept on local mock X11 socket and verify cookie was rewritten.
+    int localAcceptedFd = -1;
+    requireEventually(
+        [&]() {
+          localAcceptedFd = localX11SocketHandler.accept(localListenFd);
+          return localAcceptedFd >= 0;
+        },
+        10, "local X11 accept");
+    CHECK(readExactFromFd(localX11SocketHandler, localAcceptedFd,
+                          expectedLocal.size()) == expectedLocal);
+
+    // Reply from local X11 server -> remote X11 app.
+    const string reply1 = "pong1";
+    localX11SocketHandler.writeAllOrThrow(localAcceptedFd, reply1.data(),
+                                          reply1.size(), false);
+    CHECK(readExactFromFd(tcp, remoteAppFd, reply1.size()) == reply1);
+
+    // Force ET transport reconnect and verify the SAME X11 connection survives!
+    session.client->forceReconnect();
+    requireEventually([&]() { return !session.client->isDisconnected(); }, 30,
+                      "client reconnect");
+
+    const string afterMsg = "ping-after-reconnect";
+    tcp.writeAllOrThrow(remoteAppFd, afterMsg.data(), afterMsg.size(), false);
+    CHECK(readExactFromFd(localX11SocketHandler, localAcceptedFd,
+                          afterMsg.size()) == afterMsg);
+
+    const string afterReply = "pong-after-reconnect";
+    localX11SocketHandler.writeAllOrThrow(localAcceptedFd, afterReply.data(),
+                                          afterReply.size(), false);
+    CHECK(readExactFromFd(tcp, remoteAppFd, afterReply.size()) == afterReply);
+
+    // Open a second remote connection with a WRONG cookie and verify it closes.
+    int badAppFd = tcp.connect(remoteDisplay);
+    REQUIRE(badAppFd >= 0);
+    const string badSetup = buildX11Setup(string(X11CookieSize, 'Z'));
+    tcp.writeAllOrThrow(badAppFd, badSetup.data(), badSetup.size(), false);
+    bool badClosed = false;
+    requireEventually(
+        [&]() {
+          char c = 0;
+          ssize_t n = tcp.read(badAppFd, &c, 1);
+          if (n == 0 ||
+              (n < 0 && GetErrno() != EAGAIN && GetErrno() != EWOULDBLOCK)) {
+            badClosed = true;
+          }
+          return badClosed;
+        },
+        10, "bad-cookie X11 connection close");
+    CHECK(badClosed);
+
+    tcp.close(badAppFd);
+    tcp.close(remoteAppFd);
+    localX11SocketHandler.close(localAcceptedFd);
+    session.stopClient();
+  }
+
+  localX11SocketHandler.stopListening(localX11Endpoint);
+
+  // When the server-side session tears down, X11Authority cleans up its dir.
+  session.uth->shutdown();
+  requireEventually([&]() { return !fs::exists(xauthDir); }, 10,
+                    "X11Authority directory cleanup");
+}
+
+TEST_CASE("TerminalServer rejects invalid X11 forwarding requests",
+          "[TerminalClient][X11]") {
+  AgentProxySession session;
+
+  auto makeValidX11 = []() {
+    X11Forward x11;
+    x11.endpoint.set_name("/tmp/.X11-unix/X0");
+    x11.destination =
+        string(X11ForwardPrefix) + genRandomAlphaNum(X11ForwardTokenSize);
+    x11.localCookie = string(X11CookieSize, 'l');
+    x11.proxyCookie = string(X11CookieSize, 'p');
+    x11.screen = 0;
+    return x11;
+  };
+
+  auto expectServerError = [&](const X11Forward& x11, bool noShell) {
+    auto console = make_shared<FakeConsole>(session.consoleSocketHandler);
+    REQUIRE_THROWS_WITH(
+        TestTerminalClient(
+            session.clientSocketHandler, session.clientPipeSocketHandler,
+            session.serverEndpoint, session.id, session.passkey, console, false,
+            "", "", false, "", MAX_CLIENT_KEEP_ALIVE_DURATION,
+            vector<pair<string, string>>(), /*noPty=*/false, /*command=*/"",
+            vector<string>(), /*stdioForward=*/"", /*maxConnectAttempts=*/1,
+            /*resumeSavedSession=*/false, std::function<bool()>{},
+            std::function<bool(const string&)>{}, nullopt, noShell,
+            /*exitOnForwardFailure=*/false, vector<string>{}, x11),
+        ContainsSubstring("Invalid X11 forwarding request"));
+  };
+
+  SECTION("noShell with X11 is rejected") {
+    expectServerError(makeValidX11(), /*noShell=*/true);
+  }
+  SECTION("wrong cookie size is rejected") {
+    auto x11 = makeValidX11();
+    x11.proxyCookie = "short";
+    expectServerError(x11, /*noShell=*/false);
+  }
+  SECTION("negative screen is rejected") {
+    auto x11 = makeValidX11();
+    x11.screen = -1;
+    expectServerError(x11, /*noShell=*/false);
+  }
+  SECTION("out of range screen is rejected") {
+    auto x11 = makeValidX11();
+    x11.screen = 70000;
+    expectServerError(x11, /*noShell=*/false);
+  }
+  SECTION("bad destination prefix is rejected") {
+    auto x11 = makeValidX11();
+    x11.destination = "badpfx:" + genRandomAlphaNum(X11ForwardTokenSize);
+    expectServerError(x11, /*noShell=*/false);
+  }
+  SECTION("non-alphanumeric destination token is rejected") {
+    auto x11 = makeValidX11();
+    x11.destination = string(X11ForwardPrefix) + string(31, 'a') + "!";
+    expectServerError(x11, /*noShell=*/false);
+  }
+}
+
+TEST_CASE("TerminalClient rejects servers without X11 forwarding support",
+          "[TerminalClient][X11]") {
+  // Simulate an older etserver that returns InitialResponse without x11_ready.
+  struct LegacyNoX11Server : public ServerConnection {
+    using ServerConnection::ServerConnection;
+    bool newClient(
+        shared_ptr<ServerClientConnection> serverClientState) override {
+      worker = thread([serverClientState]() {
+        Packet pkt;
+        while (!serverClientState->readPacket(&pkt)) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        InitialResponse resp;
+        // Deliberately omit resp.set_x11_ready(true)
+        serverClientState->writePacket(Packet(
+            uint8_t(EtPacketType::INITIAL_RESPONSE), protoToString(resp)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      });
+      return true;
+    }
+    ~LegacyNoX11Server() {
+      if (worker.joinable()) {
+        worker.join();
+      }
+    }
+    thread worker;
+  };
+
+  const string dir = test::makeTempDir("et_x11_old_server");
+  SocketEndpoint ep;
+  ep.set_name(dir + "/server");
+  const string id = "abcdefghijklmnop";
+  const string passkey = "0123456789abcdef0123456789abcdef";
+
+  auto serverSocketHandler = make_shared<PipeSocketHandler>();
+  auto serverConn = make_shared<LegacyNoX11Server>(serverSocketHandler, ep);
+  serverConn->addClientKey(id, passkey);
+
+  std::atomic<bool> stopServer{false};
+  thread serverThread([&]() {
+    auto listenFds = serverSocketHandler->getEndpointFds(ep);
+    while (!stopServer.load()) {
+      for (int fd : listenFds) {
+        if (serverSocketHandler->hasData(fd)) {
+          serverConn->acceptNewConnection(fd);
+          return;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  });
+
+  X11Forward x11;
+  x11.endpoint.set_name("/tmp/.X11-unix/X0");
+  x11.destination =
+      string(X11ForwardPrefix) + genRandomAlphaNum(X11ForwardTokenSize);
+  x11.localCookie = string(X11CookieSize, 'l');
+  x11.proxyCookie = string(X11CookieSize, 'p');
+
+  auto console = make_shared<FakeConsole>(make_shared<PipeSocketHandler>());
+  REQUIRE_THROWS_WITH(
+      TerminalClient(
+          make_shared<PipeSocketHandler>(), make_shared<PipeSocketHandler>(),
+          ep, id, passkey, console, false, "", "", false, "",
+          MAX_CLIENT_KEEP_ALIVE_DURATION, vector<pair<string, string>>(),
+          /*noPty=*/false, /*command=*/"", vector<string>(),
+          /*stdioForward=*/"", /*maxConnectAttempts=*/1,
+          /*resumeSavedSession=*/false, std::function<bool()>{},
+          std::function<bool(const string&)>{}, nullopt, /*noShell=*/false,
+          /*exitOnForwardFailure=*/false, vector<string>{}, x11),
+      ContainsSubstring("The remote etserver does not support X11 forwarding"));
+
+  stopServer.store(true);
+  if (serverThread.joinable()) {
+    serverThread.join();
+  }
+  serverConn->shutdown();
+  ::remove(ep.name().c_str());
+  test::removeTempDir(dir);
 }
 #endif

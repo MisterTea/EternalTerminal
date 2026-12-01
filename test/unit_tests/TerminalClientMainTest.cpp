@@ -29,12 +29,18 @@ class ScriptedSubprocessUtils : public SubprocessUtils {
                                        const vector<string>& args) override {
     calls++;
     lastArgs = args;
+    invocations.emplace_back(command, args);
+    if (handler) {
+      return handler(command, args);
+    }
     return output;
   }
 
   string output;
   int calls = 0;
   vector<string> lastArgs;
+  vector<pair<string, vector<string>>> invocations;
+  std::function<string(const string&, const vector<string>&)> handler;
 };
 
 const string kSessionId = "abcdefghijklmnop";
@@ -811,6 +817,291 @@ TEST_CASE_METHOD(ClientMainFixture, "et talks to a running ControlMaster",
     MainResult result = run(args({"-S", controlPath, "-T", "host", "true"}));
     INFO(result.output);
     REQUIRE(result.exitCode == 7);
+  }
+}
+
+TEST_CASE_METHOD(ClientMainFixture,
+                 "et rejects X11 forwarding in unsupported modes",
+                 "[TerminalClientMain][X11]") {
+  ScopedEnv display("DISPLAY", ":0");
+
+  SECTION("attaching to an existing ControlMaster") {
+    const string controlPath = directory + "/master.sock";
+    auto master = make_unique<test::BackgroundChild>([controlPath]() {
+      auto* m = new MuxMaster(controlPath, ControlPersistConfig());
+      m->start();
+    });
+    MainResult result = run(args({"-X", "-S", controlPath, "host"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(
+        contains(result.output, "X11 forwarding requires a new ET session"));
+  }
+
+  SECTION("attaching via --attach") {
+    saveTestSession("saved", 2022);
+    MainResult result = run(args({"-X", "--attach", "saved"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(
+        contains(result.output, "X11 forwarding requires a new ET session"));
+  }
+
+  SECTION("reattaching a saved named session") {
+    saveTestSession("named", 2022);
+    MainResult result = run(args({"--no-ssh-config", "-Y", "--name", "named",
+                                  "--port", "2022", "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(
+        contains(result.output, "X11 forwarding requires a new ET session"));
+  }
+
+  SECTION("using a jumphost") {
+    LoopbackListener listener;
+    MainResult result =
+        run(args({"--no-ssh-config", "-X", "--jumphost", "127.0.0.1", "--jport",
+                  std::to_string(listener.port()), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output,
+                     "X11 forwarding through an ET jumphost is unsupported"));
+  }
+
+  SECTION("using -N (no remote command)") {
+    LoopbackListener listener;
+    MainResult result =
+        run(args({"--no-ssh-config", "-X", "-N", "--port",
+                  std::to_string(listener.port()), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output,
+                     "X11 forwarding requires a remote shell or command"));
+  }
+
+  SECTION("using -W (stdio forward)") {
+    LoopbackListener listener;
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "-W", "127.0.0.1:80", "--port",
+                  std::to_string(listener.port()), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output,
+                     "X11 forwarding requires a remote shell or command"));
+  }
+}
+
+TEST_CASE_METHOD(ClientMainFixture,
+                 "et validates DISPLAY and xauth cookies for X11 forwarding",
+                 "[TerminalClientMain][X11]") {
+  LoopbackListener listener;
+  const string portArg = std::to_string(listener.port());
+
+  SECTION("missing DISPLAY") {
+    ScopedEnv display("DISPLAY", nullptr);
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output, "X11 forwarding requires a local DISPLAY"));
+  }
+
+  SECTION("empty DISPLAY") {
+    ScopedEnv display("DISPLAY", "");
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output, "X11 forwarding requires a local DISPLAY"));
+  }
+
+  SECTION("unsupported DISPLAY format") {
+    ScopedEnv display("DISPLAY", "not-a-display");
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output, "Unsupported local X11 DISPLAY format"));
+  }
+
+  SECTION("out of range display number") {
+    ScopedEnv display("DISPLAY", ":60000");
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(
+        contains(result.output, "Invalid local X11 DISPLAY number or screen"));
+  }
+
+  SECTION("out of range screen number") {
+    ScopedEnv display("DISPLAY", ":0.70000");
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(
+        contains(result.output, "Invalid local X11 DISPLAY number or screen"));
+  }
+
+  SECTION("trusted mode fails when xauth returns no valid cookie") {
+    ScopedEnv display("DISPLAY", ":0");
+    ssh->handler = [](const string& cmd, const vector<string>&) -> string {
+      if (cmd == "xauth") {
+        return "short line\n"
+               "host/unix:0 WRONG-PROTO 0123456789abcdef0123456789abcdef\n"
+               "host/unix:0 MIT-MAGIC-COOKIE-1 0123\n"
+               "host/unix:0 MIT-MAGIC-COOKIE-1 "
+               "0123456789abcdef0123456789abcdef extra\n"
+               "host/unix:0 MIT-MAGIC-COOKIE-1 "
+               "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n";
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result =
+        run(args({"--no-ssh-config", "-Y", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output, "xauth found no local X11 cookie"));
+  }
+
+  SECTION("untrusted mode fails when xauth generates no cookie") {
+    ScopedEnv display("DISPLAY", ":0");
+    string authDir;
+    ssh->handler = [&](const string& cmd,
+                       const vector<string>& xauthArgs) -> string {
+      if (cmd == "xauth") {
+        if (xauthArgs.size() >= 2 && xauthArgs[0] == "-f") {
+          authDir = fs::path(xauthArgs[1]).parent_path().string();
+        }
+        return "";
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result =
+        run(args({"--no-ssh-config", "-X", "--port", portArg, "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 1);
+    REQUIRE(contains(result.output,
+                     "xauth could not generate an untrusted X11 cookie"));
+    REQUIRE_FALSE(authDir.empty());
+    REQUIRE_FALSE(fs::exists(authDir));
+  }
+}
+
+TEST_CASE_METHOD(ClientMainFixture,
+                 "et prepares trusted, untrusted, and disabled X11 sessions",
+                 "[TerminalClientMain][X11]") {
+  LiveServer live(directory);
+  onClientReady = [](TerminalClient& client) { client.shutdown(); };
+  const string validCookie = "0123456789abcdef0123456789abcdef";
+
+  auto hasForwardX11No = [&]() {
+    for (const auto& [cmd, callArgs] : ssh->invocations) {
+      if (cmd != "xauth") {
+        for (const auto& arg : callArgs) {
+          if (arg.find("ForwardX11=no") != string::npos) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  SECTION("trusted -Y with unix DISPLAY") {
+    ScopedEnv display("DISPLAY", "unix:2.1");
+    ssh->handler = [&](const string& cmd,
+                       const vector<string>& callArgs) -> string {
+      if (cmd == "xauth") {
+        CHECK(callArgs == vector<string>{"list", "unix:2.1"});
+        return "ignored line\n"
+               "host/unix:2  MIT-MAGIC-COOKIE-1  " +
+               validCookie + "\n";
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result = run(args({"--no-ssh-config", "--no-terminal", "-Y",
+                                  "--port", live.portArg(), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 0);
+    CHECK(hasForwardX11No());
+  }
+
+  SECTION("trusted -Y with TCP DISPLAY") {
+    ScopedEnv display("DISPLAY", "localhost:10.2");
+    ssh->handler = [&](const string& cmd, const vector<string>&) -> string {
+      if (cmd == "xauth") {
+        return string("host:10  MIT-MAGIC-COOKIE-1  ") + validCookie + "\n";
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result = run(args({"--no-ssh-config", "--no-terminal", "-Y",
+                                  "--port", live.portArg(), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 0);
+    CHECK(hasForwardX11No());
+  }
+
+  SECTION("trusted -Y with IPv6 DISPLAY") {
+    ScopedEnv display("DISPLAY", "[::1]:3");
+    ssh->handler = [&](const string& cmd, const vector<string>&) -> string {
+      if (cmd == "xauth") {
+        return string("[::1]:3  MIT-MAGIC-COOKIE-1  ") + validCookie + "\n";
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result = run(args({"--no-ssh-config", "--no-terminal", "-Y",
+                                  "--port", live.portArg(), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 0);
+    CHECK(hasForwardX11No());
+  }
+
+  SECTION("untrusted -X generates temp authority and cleans it up") {
+    ScopedEnv display("DISPLAY", ":0");
+    bool sawGenerate = false;
+    bool sawList = false;
+    string tempAuthDir;
+    ssh->handler = [&](const string& cmd,
+                       const vector<string>& callArgs) -> string {
+      if (cmd == "xauth") {
+        REQUIRE(callArgs.size() >= 3);
+        REQUIRE(callArgs[0] == "-f");
+        tempAuthDir = fs::path(callArgs[1]).parent_path().string();
+        if (callArgs[2] == "generate") {
+          sawGenerate = true;
+          CHECK(callArgs == vector<string>{"-f", callArgs[1], "generate", ":0",
+                                           ".", "untrusted", "timeout",
+                                           "1260"});
+          return "";
+        }
+        if (callArgs[2] == "list") {
+          sawList = true;
+          CHECK(callArgs == vector<string>{"-f", callArgs[1], "list", ":0"});
+          return "host/unix:0  MIT-MAGIC-COOKIE-1  " + validCookie + "\n";
+        }
+      }
+      return kIdPasskeyResponse;
+    };
+    MainResult result = run(args({"--no-ssh-config", "--no-terminal", "-X",
+                                  "--port", live.portArg(), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 0);
+    CHECK(sawGenerate);
+    CHECK(sawList);
+    CHECK(hasForwardX11No());
+    REQUIRE_FALSE(tempAuthDir.empty());
+    CHECK_FALSE(fs::exists(tempAuthDir));
+  }
+
+  SECTION("-x disables X11 forwarding and passes ForwardX11=no to ssh") {
+    ScopedEnv display("DISPLAY", nullptr);
+    MainResult result = run(args({"--no-ssh-config", "--no-terminal", "-x",
+                                  "--port", live.portArg(), "127.0.0.1"}));
+    INFO(result.output);
+    REQUIRE(result.exitCode == 0);
+    CHECK(hasForwardX11No());
   }
 }
 #else

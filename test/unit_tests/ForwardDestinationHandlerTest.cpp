@@ -251,4 +251,45 @@ TEST_CASE("X11 forwarding replaces only an authenticated setup cookie",
     REQUIRE(socket->writes.empty());
     REQUIRE(handler.rejectedX11Setup());
   }
+
+  SECTION("invalid byte order is rejected") {
+    ForwardDestinationHandler handler(socket, 42, 123, nullptr, &x11);
+    setup[0] = 'x';
+    handler.write(setup);
+    REQUIRE(socket->writes.empty());
+    REQUIRE(handler.rejectedX11Setup());
+    REQUIRE(socket->closedFds == vector<int>{42});
+  }
+
+  SECTION("unsupported X11 protocol version is rejected") {
+    ForwardDestinationHandler handler(socket, 42, 123, nullptr, &x11);
+    setup[little ? 2 : 3] = 10;
+    handler.write(setup);
+    REQUIRE(socket->writes.empty());
+    REQUIRE(handler.rejectedX11Setup());
+  }
+
+  SECTION("wrong auth protocol length is rejected") {
+    ForwardDestinationHandler handler(socket, 42, 123, nullptr, &x11);
+    setup[little ? 6 : 7] = sizeof(X11AuthProtocol) - 2;
+    handler.write(setup);
+    REQUIRE(socket->writes.empty());
+    REQUIRE(handler.rejectedX11Setup());
+  }
+
+  SECTION("wrong auth cookie length is rejected") {
+    ForwardDestinationHandler handler(socket, 42, 123, nullptr, &x11);
+    setup[little ? 8 : 9] = X11CookieSize - 1;
+    handler.write(setup);
+    REQUIRE(socket->writes.empty());
+    REQUIRE(handler.rejectedX11Setup());
+  }
+
+  SECTION("wrong auth protocol name is rejected") {
+    ForwardDestinationHandler handler(socket, 42, 123, nullptr, &x11);
+    setup[12 + sizeof(X11AuthProtocol) - 2] = '2';
+    handler.write(setup);
+    REQUIRE(socket->writes.empty());
+    REQUIRE(handler.rejectedX11Setup());
+  }
 }
