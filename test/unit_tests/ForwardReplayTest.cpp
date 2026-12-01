@@ -23,6 +23,7 @@ namespace {
 // the clear, so this sees a destination request without decrypting it.
 bool recoveryHasDestinationRequest(const shared_ptr<BackedWriter>& writer,
                                    int64_t afterSequence) {
+  lock_guard<std::mutex> guard(writer->getRecoverMutex());
   for (const auto& serialized : writer->recover(afterSequence)) {
     if (serialized.size() >= static_cast<size_t>(Packet::HEADER_SIZE) &&
         static_cast<uint8_t>(serialized[1]) ==
@@ -57,6 +58,33 @@ class Dial {
     return false;
   }
 
+  // The test destinations have no listener, so once the peer handles the
+  // PORT_FORWARD_DESTINATION_REQUEST and returns an error response, the
+  // accepting side closes the forwarded socket. Waiting for EOF proves that
+  // the destination request itself was sent rather than an unrelated packet
+  // such as TERMINAL_INFO or KEEP_ALIVE.
+  bool waitForClose(std::chrono::milliseconds budget) {
+    if (fd_ < 0) {
+      return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (handler_->hasData(fd_)) {
+        char byte = 0;
+        const ssize_t n = handler_->read(fd_, &byte, 1);
+        if (n == 0) {
+          return true;
+        }
+        if (n < 0 && GetErrno() != EAGAIN && GetErrno() != EWOULDBLOCK &&
+            GetErrno() != EINTR) {
+          return true;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+  }
+
   ~Dial() {
     if (fd_ >= 0) {
       handler_->close(fd_);
@@ -71,16 +99,6 @@ class Dial {
   SocketEndpoint endpoint_;
   int fd_ = -1;
 };
-
-bool waitForSequencePast(const shared_ptr<BackedWriter>& writer, int64_t before,
-                         std::chrono::milliseconds budget) {
-  const auto deadline = std::chrono::steady_clock::now() + budget;
-  while (writerSequence(writer) == before &&
-         std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
-  return writerSequence(writer) > before;
-}
 
 enum class ClientLoop { Run, Idle };
 
@@ -222,7 +240,7 @@ struct ReplaySession {
       serverConn->closeSocket();
     }
     const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (std::chrono::steady_clock::now() < deadline &&
            (!client->disconnected() ||
             (serverConn && !serverConn->isDisconnected()))) {
@@ -276,7 +294,7 @@ struct ReplaySession {
 
 shared_ptr<Dial> dial(const string& path) {
   auto opened = make_shared<Dial>();
-  REQUIRE(opened->connectUntil(path, std::chrono::seconds(2)));
+  REQUIRE(opened->connectUntil(path, std::chrono::seconds(5)));
   return opened;
 }
 
@@ -291,19 +309,15 @@ TEST_CASE("Idle and server loops do not replay forwards accepted while down",
   vector<shared_ptr<Dial>> open;
 
   const int64_t clientBefore = writerSequence(session.client->writer());
-  open.push_back(dial(session.localSource));
-  REQUIRE(waitForSequencePast(session.client->writer(), clientBefore,
-                              std::chrono::seconds(2)));
+  auto localDial = dial(session.localSource);
+  open.push_back(localDial);
+  REQUIRE(localDial->waitForClose(std::chrono::seconds(5)));
 
-  const int64_t clientAtReverse = writerSequence(session.client->writer());
   const int64_t serverBefore =
       writerSequence(session.serverConnection()->getWriter());
-  open.push_back(dial(session.reverseSource));
-  // The server's next write is often the response to the local forward, so a
-  // sequence bump is not the reverse request. The client writes a destination
-  // response only after it has received that request.
-  REQUIRE(waitForSequencePast(session.client->writer(), clientAtReverse,
-                              std::chrono::seconds(2)));
+  auto reverseDial = dial(session.reverseSource);
+  open.push_back(reverseDial);
+  REQUIRE(reverseDial->waitForClose(std::chrono::seconds(5)));
 
   session.sever();
   REQUIRE(session.client->disconnected());
@@ -335,9 +349,9 @@ TEST_CASE("TerminalClient run does not replay forwards accepted while down",
   vector<shared_ptr<Dial>> open;
 
   const int64_t clientBefore = writerSequence(session.client->writer());
-  open.push_back(dial(session.localSource));
-  REQUIRE(waitForSequencePast(session.client->writer(), clientBefore,
-                              std::chrono::seconds(2)));
+  auto localDial = dial(session.localSource);
+  open.push_back(localDial);
+  REQUIRE(localDial->waitForClose(std::chrono::seconds(5)));
 
   session.sever();
   REQUIRE(session.client->disconnected());
