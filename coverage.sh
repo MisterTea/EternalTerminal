@@ -45,9 +45,16 @@ if [[ "${SKIP_BUILD}" != "1" ]]; then
   command -v ninja >/dev/null 2>&1 || die "ninja not found; install ninja"
   mkdir -p "${BUILD_DIR}"
   pushd "./${BUILD_DIR}"
-  cmake ../ -DBUILD_TESTING=ON -DCODE_COVERAGE=ON -DDISABLE_TELEMETRY=ON -G Ninja \
-    ${CMAKE_C_COMPILER_LAUNCHER:+-DCMAKE_C_COMPILER_LAUNCHER="$CMAKE_C_COMPILER_LAUNCHER"} \
+  cmake_cmd=(
+    cmake ../ -DBUILD_TESTING=ON -DCODE_COVERAGE=ON -DDISABLE_TELEMETRY=ON -G Ninja
+    ${CMAKE_C_COMPILER_LAUNCHER:+-DCMAKE_C_COMPILER_LAUNCHER="$CMAKE_C_COMPILER_LAUNCHER"}
     ${CMAKE_CXX_COMPILER_LAUNCHER:+-DCMAKE_CXX_COMPILER_LAUNCHER="$CMAKE_CXX_COMPILER_LAUNCHER"}
+  )
+  if [[ -n "${CI:-}" && -f "../.github/ci/retry.sh" ]]; then
+    bash ../.github/ci/retry.sh 3 15 -- "${cmake_cmd[@]}"
+  else
+    "${cmake_cmd[@]}"
+  fi
   find . -name "*.gcda" -delete
   jobs=${CI_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
   ninja -j "${jobs}"

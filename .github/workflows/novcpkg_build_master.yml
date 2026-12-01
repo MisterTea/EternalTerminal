@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         gcc: [13, 14, 15, 16]
@@ -36,8 +36,9 @@ jobs:
     steps:
       - name: Install Dependencies (Linux)
         run: |
-          sudo apt-get update && \
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          apt_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          sudo apt-get ${apt_opts} update && \
+            sudo DEBIAN_FRONTEND=noninteractive apt-get ${apt_opts} install -y --no-install-recommends \
                 libboost-dev \
                 libsodium-dev \
                 libprotobuf-dev \
