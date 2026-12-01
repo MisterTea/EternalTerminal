@@ -59,13 +59,16 @@ void ServerConnection::clientHandler(int clientSocketFd) {
   try {
     et::ConnectRequest request = socketHandler->readProto<et::ConnectRequest>(
         clientSocketFd, true, SocketHandler::MAX_HANDSHAKE_PROTO_LENGTH);
+    et::ConnectResponse response;
+    response.set_serversoftware("et/" ET_VERSION);
     {
       int version = request.version();
       if (version != PROTOCOL_VERSION) {
         STERROR << "Got a client request but the client version does not "
                    "match.  Client: "
-                << version << " != Server: " << PROTOCOL_VERSION;
-        et::ConnectResponse response;
+                << version << " != Server: " << PROTOCOL_VERSION
+                << " clientSoftware="
+                << softwareForLog(request.clientsoftware());
 
         std::ostringstream errorStream;
         errorStream
@@ -91,7 +94,8 @@ void ServerConnection::clientHandler(int clientSocketFd) {
 
       // Log within the mutex, so that we can guarantee that this client id wins
       // the lock when this message appears.
-      LOG(INFO) << "Got client with id: " << clientId;
+      LOG(INFO) << "Got client with id: " << clientId << " clientSoftware="
+                << softwareForLog(request.clientsoftware());
 
       clientKeyExistsNow = clientKeyExists(clientId);
       if (clientKeyExistsNow) {
@@ -135,7 +139,6 @@ void ServerConnection::clientHandler(int clientSocketFd) {
     if (!clientKeyExistsNow) {
       LOG(INFO) << "Got a client that we have no key for";
 
-      et::ConnectResponse response;
       std::ostringstream errorStream;
       errorStream << "Client is not registered";
       response.set_error(errorStream.str());
@@ -153,7 +156,6 @@ void ServerConnection::clientHandler(int clientSocketFd) {
       socketHandler->close(clientSocketFd);
     } else if (!authenticated) {
       LOG(WARNING) << "Rejecting client with invalid authentication proof";
-      et::ConnectResponse response;
       response.set_status(INVALID_KEY);
       response.set_error("Client authentication failed");
       socketHandler->writeProto(clientSocketFd, response, true);
@@ -166,7 +168,6 @@ void ServerConnection::clientHandler(int clientSocketFd) {
         // Legacy peers can't reset; answer as a pre-restart-recovery server.
         LOG(INFO) << "Legacy client " << clientId
                   << " cannot resume after restart";
-        et::ConnectResponse response;
         response.set_status(INVALID_KEY);
         response.set_error("Client is not registered");
         socketHandler->writeProto(clientSocketFd, response, true);
@@ -178,7 +179,6 @@ void ServerConnection::clientHandler(int clientSocketFd) {
           resume ? CryptoHandler::randomBytes(CryptoHandler::EPOCH_SALT_BYTES)
                  : string();
       const ConnectStatus status = resume ? RETURNING_CLIENT : NEW_CLIENT;
-      et::ConnectResponse response;
       response.set_status(status);
       if (!legacyPeer) {
         response.set_resetrequired(resume);
@@ -219,7 +219,6 @@ void ServerConnection::clientHandler(int clientSocketFd) {
           resetIntent
               ? CryptoHandler::randomBytes(CryptoHandler::EPOCH_SALT_BYTES)
               : string();
-      et::ConnectResponse response;
       response.set_status(RETURNING_CLIENT);
       if (!legacyPeer) {
         response.set_resetrequired(resetIntent);
@@ -263,6 +262,7 @@ bool ServerConnection::authenticateClient(int clientSocketFd,
   const string challenge =
       CryptoHandler::randomBytes(CryptoHandler::AUTH_CHALLENGE_BYTES);
   et::ConnectResponse challengeResponse;
+  challengeResponse.set_serversoftware("et/" ET_VERSION);
   challengeResponse.set_authchallenge(challenge);
   socketHandler->writeProto(clientSocketFd, challengeResponse, true);
 
