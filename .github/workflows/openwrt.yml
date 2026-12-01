@@ -72,7 +72,18 @@ jobs:
                 -e "s,https://git.openwrt.org/openwrt/,https://github.com/openwrt/," \
                 -e "s,https://git.openwrt.org/project/,https://github.com/openwrt/," \
                 feeds.conf.default > feeds.conf
-              ./scripts/feeds update base packages
+              retry() {
+                local attempt=1
+                while ! "$@"; do
+                  if [ "${attempt}" -ge 3 ]; then
+                    return 1
+                  fi
+                  echo "Retrying ($attempt/3) in $((10 * attempt))s: $*" >&2
+                  sleep $((10 * attempt))
+                  attempt=$((attempt + 1))
+                done
+              }
+              retry ./scripts/feeds update base packages
               ./scripts/feeds install libsodium protobuf zlib libopenssl libunwind
               rm -rf package/eternalterminal
               cp -r /workspace/openwrt package/eternalterminal
@@ -104,9 +115,20 @@ jobs:
             openwrt/rootfs:x86-64-23.05.5 \
             sh -c '
               set -eu
+              retry() {
+                attempt=1
+                while ! "$@"; do
+                  if [ "$attempt" -ge 3 ]; then
+                    return 1
+                  fi
+                  echo "Retrying ($attempt/3) in $((10 * attempt))s: $*" >&2
+                  sleep $((10 * attempt))
+                  attempt=$((attempt + 1))
+                done
+              }
               mkdir -p /var/lock
-              opkg update
-              opkg install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3
+              retry opkg update
+              retry opkg install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3
               ipk=$(find /workspace/bin/openwrt -name "eternalterminal*.ipk" | head -n 1)
               if [ -z "$ipk" ]; then
                 echo "Error: No eternalterminal IPK found in /workspace/bin/openwrt"

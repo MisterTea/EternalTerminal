@@ -12,7 +12,7 @@ jobs:
     name: build-vcpkg-${{ matrix.os }}-${{ matrix.gcc }}
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         gcc: [13, 14, 15, 16]
@@ -47,8 +47,9 @@ jobs:
     steps:
       - name: Install Dependencies (Linux)
         run: |
-          sudo apt-get update && \
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          apt_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          sudo apt-get ${apt_opts} update && \
+            sudo DEBIAN_FRONTEND=noninteractive apt-get ${apt_opts} install -y --no-install-recommends \
                 libboost-dev \
                 libsodium-dev \
                 libprotobuf-dev \
@@ -110,18 +111,28 @@ jobs:
           CC: gcc-${{ matrix.gcc }}
           CXX: g++-${{ matrix.gcc }}
         run: |
-          cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          bash .github/ci/retry.sh 3 15 -- \
+            cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
         if: matrix.os == 'ubuntu-latest'
       - name: Install dependencies and generate project files (mac)
         env:
           CC: gcc-${{ matrix.gcc }}
           CXX: g++-${{ matrix.gcc }}
         run: |
-          cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          bash .github/ci/retry.sh 3 15 -- \
+            cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
         if: matrix.os == 'macos-latest'
       - name: Install dependencies and generate project files (windows)
+        shell: pwsh
         run: |
-          cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            cmake -DDISABLE_TELEMETRY=ON -S "${{ github.workspace }}" -B "${{ env.CMAKE_BUILD_DIR }}" -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            $delay = 15 * $attempt
+            Write-Warning "cmake configure failed (attempt $attempt/3, exit $LASTEXITCODE); retrying in ${delay}s"
+            Start-Sleep -Seconds $delay
+          }
         if: matrix.os == 'windows-latest'
       # Build the whole project with Ninja (which is spawn by CMake).
       - name: Build
