@@ -1591,8 +1591,7 @@ static long ssh_config_get_time(char** str, long notfound) {
 
   p = ssh_config_get_token(str);
   if (p && *p) {
-    string_view in{p, p + strlen(p)};
-    return et::parseTimeString(in, notfound);
+    return et::parseTimeString(p, notfound);
   }
 
   return notfound;

@@ -630,11 +630,12 @@ int cmdGc(int argc, char** argv) {
     } else if (a == "--idle") {
       idle = true;
       if (i + 1 < argc && argv[i + 1][0] != '-') {
-        idleSecs = parseTimeString(argv[++i], idleSecs);
+        idleSecs = parseTimeString(argv[++i], static_cast<long>(idleSecs));
       }
     } else if (a.rfind("--idle=", 0) == 0) {
       idle = true;
-      idleSecs = parseTimeString(a.substr(strlen("--idle=")), idleSecs);
+      idleSecs = parseTimeString(a.substr(strlen("--idle=")),
+                                 static_cast<long>(idleSecs));
     } else if (a == "--force") {
       force = true;
     }

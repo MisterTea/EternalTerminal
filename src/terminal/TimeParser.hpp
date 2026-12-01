@@ -9,7 +9,7 @@
 namespace et {
 
 // Parse a time string as a sequence of the form time[qualifier] where time is a
-// positive integer value and qualifier is one of the following:
+// non-negative integer value and qualifier is one of the following:
 //   <none> : seconds
 //   s | S  : seconds
 //   m | M  : minutes
@@ -21,19 +21,21 @@ inline long parseTimeString(std::string_view in, long invalid) {
     return invalid;
   }
 
-  int64_t time{};
+  uint64_t time = 0;
+  constexpr uint64_t kMaxTime =
+      static_cast<uint64_t>(std::numeric_limits<long>::max());
 
   while (!in.empty()) {
-    int64_t t;
-    auto [ptr, ec] = std::from_chars(in.begin(), in.begin() + in.size(), t);
+    uint64_t t = 0;
+    auto [ptr, ec] = std::from_chars(in.data(), in.data() + in.size(), t);
 
     if (ec != std::errc{}) {
       return invalid;
     }
 
-    in = in.substr(ptr - in.begin());
+    in.remove_prefix(static_cast<size_t>(ptr - in.data()));
 
-    int64_t mult = 1;
+    uint64_t mult = 1;
     if (!in.empty()) {
       switch (in[0]) {
         case 's':
@@ -58,16 +60,12 @@ inline long parseTimeString(std::string_view in, long invalid) {
         default:
           return invalid;
       }
-      in = in.substr(1);
+      in.remove_prefix(1);
     }
-    if (t > (std::numeric_limits<int64_t>::max() - time) / mult) {
+    if (t > (kMaxTime - time) / mult) {
       return invalid;
     }
     time += t * mult;
-  }
-
-  if (time > std::numeric_limits<long>::max()) {
-    return invalid;
   }
 
   return static_cast<long>(time);

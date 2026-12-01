@@ -8,6 +8,7 @@
 #include <string>
 
 #include "ParseConfigFile.hpp"
+#include "TimeParser.hpp"
 
 #if !defined(_MSC_VER)
 extern "C" {

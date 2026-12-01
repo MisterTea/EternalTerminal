@@ -325,7 +325,7 @@ ControlPersistConfig parseControlPersistValue(const string& value) {
     return cfg;
   }
   long seconds = parseTimeString(value, -1);
-  if (seconds < 0) {
+  if (seconds < 0 || seconds > std::numeric_limits<int>::max()) {
     throw runtime_error("Invalid ControlPersist value: " + value);
   }
   cfg.enabled = true;
