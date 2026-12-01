@@ -51,6 +51,10 @@ ET works under [WSL (Windows Subsystem for Linux)](https://learn.microsoft.com/e
 
 As long as you are running Ubuntu, you can follow the [Ubuntu instructions](https://eternalterminal.dev/download/#ubuntu) for installation, but you must be **running `Ubuntu-16.04` or newer**. See [this issue](https://github.com/microsoft/WSL/issues/482) for details.
 
+# iPhone, iPad and Android
+
+[moshterm](https://moshterm.com/eternal-terminal) is a free mobile terminal with its own ET client for iPhone, iPad and Android. Like `et`, it signs in over SSH, then talks to a stock `etserver` (default port 2022). Install `etserver` on the host as above, then add the host in the app. If the host has no `etserver`, moshterm connects over plain SSH instead.
+
 # Source Code
 
 The source can be found on our [GitHub page](https://github.com/MisterTea/EternalTerminal).
