@@ -131,9 +131,9 @@ jobs:
               # Prune feeds not needed by EternalTerminal so transient upstream
               # errors on unused feeds do not fail opkg update.
               sed -i \
-                -e '/\/luci$/d' \
-                -e '/\/routing$/d' \
-                -e '/\/telephony$/d' \
+                -e "/openwrt_luci /d" \
+                -e "/openwrt_routing /d" \
+                -e "/openwrt_telephony /d" \
                 /etc/opkg/distfeeds.conf
               mkdir -p /var/lock
               retry opkg update
