@@ -4,7 +4,9 @@ namespace et {
 set<int> PollSet::waitReadable(int timeoutMs) {
   set<int> ready;
   if (entries.empty()) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs));
+    if (timeoutMs > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs));
+    }
     return ready;
   }
   vector<struct pollfd> pollFds;

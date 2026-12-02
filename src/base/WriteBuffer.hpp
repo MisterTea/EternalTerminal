@@ -109,6 +109,31 @@ class WriteBuffer {
   }
 
   /**
+   * @brief Returns up to @p maxBytes from the front of the buffer, coalescing
+   * across queued chunks so callers can flush multiple packets in one write.
+   */
+  string peekChunk(size_t maxBytes) const {
+    if (pending.empty() || maxBytes == 0) {
+      return {};
+    }
+    const size_t target = std::min(totalBytes, maxBytes);
+    string out;
+    out.reserve(target);
+    bool first = true;
+    for (const string& chunk : pending) {
+      if (out.size() >= target) {
+        break;
+      }
+      const size_t offset = first ? writeOffset : 0;
+      first = false;
+      const size_t available = chunk.size() - offset;
+      const size_t take = std::min(available, target - out.size());
+      out.append(chunk.data() + offset, take);
+    }
+    return out;
+  }
+
+  /**
    * @brief Removes bytesWritten from the front of the buffer.
    */
   void consume(size_t bytesWritten) {

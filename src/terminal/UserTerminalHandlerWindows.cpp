@@ -374,45 +374,64 @@ void UserTerminalHandler::runConPtyTerminal(PseudoUserTerminal& conpty) {
         break;
       }
     }
+    bool didWork = false;
     try {
-      if (socketHandler->hasData(routerFd)) {
+      while (socketHandler->hasData(routerFd)) {
         char packetType = 0;
         ssize_t rc =
             socketHandler->read(routerFd, &packetType, sizeof(packetType));
         if (rc == 0) {
           if (reconnectRouter() < 0) {
-            break;
+            lock_guard<recursive_mutex> guard(shutdownMutex);
+            shuttingDown = true;
           }
-          continue;
+          didWork = true;
+          break;
         }
         if (rc < 0) {
           int err = GetErrno();
-          if (err != EAGAIN && err != EWOULDBLOCK) {
-            throw std::runtime_error(string("Router read error: ") +
-                                     strerror(err));
+          if (err == EAGAIN || err == EWOULDBLOCK) {
+            break;
           }
-        } else if (rc > 0) {
-          switch (packetType) {
-            case TERMINAL_BUFFER: {
-              TerminalBuffer tb =
-                  socketHandler->readProto<TerminalBuffer>(routerFd, false);
-              conpty.writeInput(tb.buffer());
-              break;
-            }
-            case TERMINAL_INFO: {
-              TerminalInfo ti =
-                  socketHandler->readProto<TerminalInfo>(routerFd, false);
-              killRequested = handleTerminalInfo(*term, ti);
-              break;
-            }
-            case TERMINAL_CLOSE: {
-              lock_guard<recursive_mutex> guard(shutdownMutex);
-              shuttingDown = true;
-              break;
-            }
-            default:
-              break;
+          throw std::runtime_error(string("Router read error: ") +
+                                   strerror(err));
+        }
+        didWork = true;
+        switch (packetType) {
+          case TERMINAL_BUFFER: {
+            TerminalBuffer tb =
+                socketHandler->readProto<TerminalBuffer>(routerFd, false);
+            conpty.writeInput(tb.buffer());
+            break;
           }
+          case TERMINAL_INFO: {
+            TerminalInfo ti =
+                socketHandler->readProto<TerminalInfo>(routerFd, false);
+            killRequested = handleTerminalInfo(*term, ti);
+            break;
+          }
+          case TERMINAL_CLOSE: {
+            lock_guard<recursive_mutex> guard(shutdownMutex);
+            shuttingDown = true;
+            break;
+          }
+          default:
+            break;
+        }
+        if (killRequested) {
+          break;
+        }
+        {
+          lock_guard<recursive_mutex> guard(shutdownMutex);
+          if (shuttingDown) {
+            break;
+          }
+        }
+      }
+      {
+        lock_guard<recursive_mutex> guard(shutdownMutex);
+        if (shuttingDown) {
+          break;
         }
       }
       if (killRequested) {
@@ -422,9 +441,17 @@ void UserTerminalHandler::runConPtyTerminal(PseudoUserTerminal& conpty) {
       }
 
       // ConPTY -> router output as TERMINAL_BUFFER packets (matches Unix).
-      enqueueRouterOutput(&pendingFrames, conpty.drainOutput(), false, pipeMode,
-                          controlOutputFilter_);
-      flushRouterFrames(socketHandler, routerFd, &pendingFrames, &pendingSent);
+      const string drained = conpty.drainOutput();
+      if (!drained.empty()) {
+        didWork = true;
+        enqueueRouterOutput(&pendingFrames, drained, false, pipeMode,
+                            controlOutputFilter_);
+      }
+      if (!pendingFrames.empty()) {
+        didWork = true;
+        flushRouterFrames(socketHandler, routerFd, &pendingFrames,
+                          &pendingSent);
+      }
 
       if (!conpty.isRunning()) {
         enqueueRouterOutput(&pendingFrames, conpty.drainOutput(), false,
@@ -442,8 +469,11 @@ void UserTerminalHandler::runConPtyTerminal(PseudoUserTerminal& conpty) {
       if (reconnectRouter() < 0) {
         break;
       }
+      didWork = true;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (!didWork) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
   }
 
   term->cleanup();

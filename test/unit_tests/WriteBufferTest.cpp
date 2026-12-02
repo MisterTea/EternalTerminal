@@ -63,6 +63,25 @@ TEST_CASE("WriteBuffer basic operations", "[WriteBuffer]") {
     buffer.consume(0);
     REQUIRE(buffer.size() == 2);
   }
+
+  SECTION("peekChunk coalesces across chunks up to maxBytes") {
+    REQUIRE(buffer.peekChunk(16).empty());
+    buffer.enqueue("aa");
+    buffer.enqueue("bbb");
+    buffer.enqueue("cccc");
+    REQUIRE(buffer.peekChunk(0).empty());
+    REQUIRE(buffer.peekChunk(4) == "aabb");
+    REQUIRE(buffer.peekChunk(100) == "aabbbcccc");
+
+    buffer.consume(1);
+    REQUIRE(buffer.peekChunk(5) == "abbbc");
+    REQUIRE(buffer.peekChunk(100) == "abbbcccc");
+    buffer.consume(5);
+    REQUIRE(buffer.peekChunk(100) == "ccc");
+    buffer.consume(3);
+    REQUIRE_FALSE(buffer.hasPendingData());
+    REQUIRE(buffer.peekChunk(100).empty());
+  }
 }
 
 TEST_CASE("WriteBuffer interrupt detection", "[WriteBuffer]") {

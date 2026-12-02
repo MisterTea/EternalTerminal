@@ -16,13 +16,17 @@ void writeControlOutput(const char* buf, size_t n) {
   // (CSI ?777;b0;b1;...q). ConPTY keeps ~16 CSI parameters; the first is
   // 777, so each sequence can hold at most 15 payload bytes.
   constexpr size_t kChunkSize = 15;
+  string encoded;
+  encoded.reserve(n * 4 + ((n + kChunkSize - 1) / kChunkSize) * 8);
   for (size_t offset = 0; offset < n; offset += kChunkSize) {
     const size_t end = std::min(n, offset + kChunkSize);
-    string encoded = "\x1b[?777";
+    encoded += "\x1b[?777";
     for (size_t i = offset; i < end; ++i) {
       encoded += ";" + to_string(static_cast<unsigned char>(buf[i]));
     }
     encoded += "q";
+  }
+  if (!encoded.empty()) {
     WriteToStdStream(STDOUT_FILENO, encoded.data(), encoded.size());
   }
 }
@@ -33,7 +37,7 @@ void writeDcs() {
 }  // namespace
 
 void HtmClient::run() {
-  const int BUF_SIZE = 1024;
+  const int BUF_SIZE = 16 * 1024;
   char buf[BUF_SIZE];
   HANDLE stdinHandle = GetStdHandle(STD_INPUT_HANDLE);
   DWORD consoleMode = 0;
@@ -96,14 +100,13 @@ void HtmClient::run() {
   writeDcs();
 
   while (true) {
-    bool didWork = false;
     if (inputClosed->load()) {
       throw std::runtime_error("stdin has closed abruptly.");
     }
     fd_set readSet;
     FD_ZERO(&readSet);
     FD_SET(endpointFd, &readSet);
-    timeval timeout{0, 0};
+    timeval timeout{0, 10000};
     const int ready = select(0, &readSet, nullptr, nullptr, &timeout);
     if (ready == SOCKET_ERROR) {
       throw std::runtime_error("Cannot inspect HTM socket");
@@ -119,10 +122,6 @@ void HtmClient::run() {
         return;
       }
       writeControlOutput(buf, static_cast<size_t>(rc));
-      didWork = true;
-    }
-    if (!didWork) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }
 }

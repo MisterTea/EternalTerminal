@@ -69,3 +69,12 @@ TEST_CASE("PollSet ignores negative fds and sleeps when empty", "[PollSet]") {
   CHECK(std::chrono::steady_clock::now() - start >=
         std::chrono::milliseconds(40));
 }
+
+TEST_CASE("PollSet does not sleep on zero timeout when empty", "[PollSet]") {
+  PollSet pollSet;
+  pollSet.watch(-1, true, true);
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(pollSet.waitReadable(0).empty());
+  CHECK(std::chrono::steady_clock::now() - start <
+        std::chrono::milliseconds(40));
+}

@@ -543,9 +543,11 @@ int TerminalClient::run(const string& command, const bool noexit) {
     for (int fd : consoleInputFds) {
       pollSet.watch(fd, true, false);
     }
+    const int consoleOutputPollFd =
+        consoleWritable ? console->getOutputPollFd() : -1;
     if (consoleWritable) {
       // Only needs to wake the loop; the drain below re-checks writability.
-      pollSet.watch(console->getOutputPollFd(), false, true);
+      pollSet.watch(consoleOutputPollFd, false, true);
     }
     if (watchClient) {
       pollSet.watch(clientFd, true, false);
@@ -553,7 +555,12 @@ int TerminalClient::run(const string& command, const bool noexit) {
     for (int fd : pfFds) {
       pollSet.watch(fd, true, false);
     }
-    const set<int> readyFds = pollSet.waitReadable(10);
+    // A console with no pollable output fd (Windows StdioConsole) cannot wake
+    // WSAPoll for writability; poll with a 0ms timeout while output is pending
+    // so queued bytes drain immediately instead of stalling per tick.
+    const int pollTimeoutMs =
+        (consoleWritable && consoleOutputPollFd < 0) ? 0 : 10;
+    const set<int> readyFds = pollSet.waitReadable(pollTimeoutMs);
 
     try {
       bool skipServerRead = false;
@@ -666,10 +673,9 @@ int TerminalClient::run(const string& command, const bool noexit) {
       }
 
       if (console && consoleOut.hasPendingData()) {
-        size_t count = 0;
-        const char* data = consoleOut.peekData(&count);
-        if (data != nullptr && count > 0) {
-          size_t written = console->writeSome(string(data, count));
+        const string chunk = consoleOut.peekChunk(WriteBuffer::FLUSH_THRESHOLD);
+        if (!chunk.empty()) {
+          size_t written = console->writeSome(chunk);
           if (written > 0) {
             consoleOut.consume(written);
           }
@@ -790,13 +796,12 @@ int TerminalClient::run(const string& command, const bool noexit) {
   // run() when remoteExitStatus is already known.
   if (console) {
     while (consoleOut.hasPendingData()) {
-      size_t count = 0;
-      const char* data = consoleOut.peekData(&count);
-      if (data == nullptr || count == 0) {
+      const string chunk = consoleOut.peekChunk(WriteBuffer::FLUSH_THRESHOLD);
+      if (chunk.empty()) {
         break;
       }
       try {
-        size_t written = console->writeSome(string(data, count));
+        size_t written = console->writeSome(chunk);
         if (written > 0) {
           consoleOut.consume(written);
           continue;
