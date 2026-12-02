@@ -363,9 +363,10 @@ elseif(WIN32)
   set(CORE_LIBRARIES OpenSSL::SSL ZLIB::ZLIB Ws2_32 Shlwapi
     dbghelp)
 elseif(APPLE)
+  find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
   find_library(SECURITY_FRAMEWORK Security REQUIRED)
   set(CORE_LIBRARIES OpenSSL::SSL ZLIB::ZLIB util resolv
-    ${SECURITY_FRAMEWORK})
+    ${COREFOUNDATION_FRAMEWORK} ${SECURITY_FRAMEWORK})
 else()
   set(CORE_LIBRARIES
     httplib::httplib
