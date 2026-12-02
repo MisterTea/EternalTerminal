@@ -27,10 +27,7 @@ Verifies:
 from __future__ import annotations
 
 import argparse
-import fcntl
 import os
-import pty
-import re
 import select
 import shutil
 import socket
@@ -38,7 +35,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 from pathlib import Path
@@ -300,6 +296,7 @@ class DropRelay:
                 server_sock = socket.create_connection(
                     ("127.0.0.1", self.target_port), timeout=5.0
                 )
+                server_sock.settimeout(None)
             except OSError:
                 client_sock.close()
                 continue
@@ -572,6 +569,7 @@ def run_et_x11_session(
     )
     et_cmd = [
         str(et_bin),
+        "-T",
         flag,
         f"--terminal-path={etterminal_bin}",
         f"--serverfifo={fifo_path}",
@@ -582,28 +580,17 @@ def run_et_x11_session(
         remote_cmd,
     ]
 
-    master_fd, slave_fd = pty.openpty()
-
-    def _setup_slave() -> None:
-        os.setsid()
-        try:
-            fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
-        except OSError:
-            pass
-
     et_proc = subprocess.Popen(
         et_cmd,
-        stdin=slave_fd,
-        stdout=slave_fd,
-        stderr=slave_fd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         env=env,
         close_fds=True,
-        preexec_fn=_setup_slave,
     )
-    os.close(slave_fd)
-
-    fl = fcntl.fcntl(master_fd, fcntl.F_GETFL)
-    fcntl.fcntl(master_fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+    assert et_proc.stdout is not None
+    out_fd = et_proc.stdout.fileno()
+    os.set_blocking(out_fd, False)
 
     accumulated = ""
     dropped = False
@@ -614,10 +601,10 @@ def run_et_x11_session(
 
     try:
         while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
+            r, _, _ = select.select([out_fd], [], [], 0.1)
             if r:
                 try:
-                    chunk = os.read(master_fd, 4096)
+                    chunk = os.read(out_fd, 4096)
                     if chunk:
                         accumulated += chunk.decode("utf-8", "replace")
                 except OSError:
@@ -634,13 +621,13 @@ def run_et_x11_session(
                 dropped = True
 
             if et_proc.poll() is not None:
-                # Drain any remaining PTY output
+                # Drain any remaining output
                 for _ in range(10):
-                    r, _, _ = select.select([master_fd], [], [], 0.05)
+                    r, _, _ = select.select([out_fd], [], [], 0.05)
                     if not r:
                         break
                     try:
-                        chunk = os.read(master_fd, 4096)
+                        chunk = os.read(out_fd, 4096)
                         if not chunk:
                             break
                         accumulated += chunk.decode("utf-8", "replace")
@@ -659,10 +646,11 @@ def run_et_x11_session(
             )
         print(f"PASS: {mode} X11 forwarding ({flag}) succeeded", flush=True)
     finally:
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
+        if et_proc.stdout is not None:
+            try:
+                et_proc.stdout.close()
+            except OSError:
+                pass
         if et_proc.poll() is None:
             et_proc.terminate()
             try:
@@ -786,6 +774,7 @@ def main() -> None:
                         "64x64x24",
                         "-nolisten",
                         "tcp",
+                        "-noreset",
                         "+extension",
                         "SECURITY",
                         "-auth",
