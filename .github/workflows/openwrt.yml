@@ -74,12 +74,13 @@ jobs:
                 feeds.conf.default > feeds.conf
               retry() {
                 local attempt=1
+                local max_attempts=5
                 while ! "$@"; do
-                  if [ "${attempt}" -ge 3 ]; then
+                  if [ "${attempt}" -ge "${max_attempts}" ]; then
                     return 1
                   fi
-                  echo "Retrying ($attempt/3) in $((10 * attempt))s: $*" >&2
-                  sleep $((10 * attempt))
+                  echo "Retrying (${attempt}/${max_attempts}) in $((15 * attempt))s: $*" >&2
+                  sleep $((15 * attempt))
                   attempt=$((attempt + 1))
                 done
               }
@@ -117,15 +118,23 @@ jobs:
               set -eu
               retry() {
                 attempt=1
+                max_attempts=5
                 while ! "$@"; do
-                  if [ "$attempt" -ge 3 ]; then
+                  if [ "$attempt" -ge "$max_attempts" ]; then
                     return 1
                   fi
-                  echo "Retrying ($attempt/3) in $((10 * attempt))s: $*" >&2
-                  sleep $((10 * attempt))
+                  echo "Retrying ($attempt/$max_attempts) in $((15 * attempt))s: $*" >&2
+                  sleep $((15 * attempt))
                   attempt=$((attempt + 1))
                 done
               }
+              # Prune feeds not needed by EternalTerminal so transient upstream
+              # errors on unused feeds do not fail opkg update.
+              sed -i \
+                -e "/openwrt_luci /d" \
+                -e "/openwrt_routing /d" \
+                -e "/openwrt_telephony /d" \
+                /etc/opkg/distfeeds.conf
               mkdir -p /var/lock
               retry opkg update
               retry opkg install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3

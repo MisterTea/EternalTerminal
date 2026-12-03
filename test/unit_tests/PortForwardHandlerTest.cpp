@@ -1,5 +1,6 @@
 #include "PipeSocketHandler.hpp"
 #include "PortForwardHandler.hpp"
+#include "TcpSocketHandler.hpp"
 #include "TestHeaders.hpp"
 
 #ifndef WIN32
@@ -1602,3 +1603,185 @@ TEST_CASE(
   CHECK(networkHandler->writes.count(123) == 0);
   CHECK(networkHandler->writes.at(124).back() == "new");
 }
+
+namespace {
+string makeX11SetupPacket(const string& cookie, bool little = true) {
+  string setup(12, '\0');
+  setup[0] = little ? 'l' : 'B';
+  setup[little ? 2 : 3] = 11;
+  setup[little ? 6 : 7] = sizeof(X11AuthProtocol) - 1;
+  setup[little ? 8 : 9] = X11CookieSize;
+  setup += X11AuthProtocol;
+  setup += string(2, '\0');
+  setup += cookie;
+  return setup;
+}
+}  // namespace
+
+TEST_CASE("PortForwardHandler X11 destination routing and setup rejection",
+          "[PortForwardHandler][X11]") {
+  auto networkHandler = make_shared<FakePortForwardSocketHandler>();
+  auto pipeHandler = make_shared<FakePortForwardSocketHandler>();
+  PortForwardHandler handler(networkHandler, pipeHandler);
+
+  const string token = string(X11ForwardPrefix) + string(32, 'a');
+
+  SECTION("rejects X11 destination when no X11 forward is configured") {
+    PortForwardDestinationRequest req;
+    req.set_fd(5);
+    req.mutable_destination()->set_name(token);
+    auto resp = handler.createDestination(req);
+    REQUIRE(resp.has_error());
+    CHECK(resp.clientfd() == 5);
+    CHECK(networkHandler->connectEndpoints.empty());
+    CHECK(pipeHandler->connectEndpoints.empty());
+  }
+
+  SECTION("rejects X11 destination on token mismatch or expiry") {
+    X11Forward x11;
+    x11.destination = token;
+    x11.proxyCookie = string(X11CookieSize, 'p');
+    x11.localCookie = string(X11CookieSize, 'l');
+    x11.endpoint.set_name("127.0.0.1");
+    x11.endpoint.set_port(6010);
+    handler.setX11Forward(x11);
+
+    PortForwardDestinationRequest wrongToken;
+    wrongToken.set_fd(6);
+    wrongToken.mutable_destination()->set_name(string(X11ForwardPrefix) +
+                                               string(32, 'b'));
+    auto resp = handler.createDestination(wrongToken);
+    REQUIRE(resp.has_error());
+    CHECK(resp.clientfd() == 6);
+
+    x11.expires = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    handler.setX11Forward(x11);
+    PortForwardDestinationRequest expired;
+    expired.set_fd(7);
+    expired.mutable_destination()->set_name(token);
+    resp = handler.createDestination(expired);
+    REQUIRE(resp.has_error());
+    CHECK(resp.clientfd() == 7);
+  }
+
+  SECTION(
+      "routes TCP X11 destination, rewrites cookie, and closes on bad setup") {
+    X11Forward x11;
+    x11.destination = token;
+    x11.proxyCookie = string(X11CookieSize, 'p');
+    x11.localCookie = string(X11CookieSize, 'l');
+    x11.endpoint.set_name("127.0.0.1");
+    x11.endpoint.set_port(6010);
+    handler.setX11Forward(x11);
+
+    networkHandler->connectResults = {70, 71};
+
+    PortForwardDestinationRequest req1;
+    req1.set_fd(10);
+    req1.mutable_destination()->set_name(token);
+    auto resp1 = handler.createDestination(req1);
+    REQUIRE_FALSE(resp1.has_error());
+    REQUIRE(networkHandler->connectEndpoints.size() == 1);
+    CHECK(networkHandler->connectEndpoints[0].name() == "127.0.0.1");
+    CHECK(networkHandler->connectEndpoints[0].port() == 6010);
+
+    auto connection = make_shared<FakeConnection>();
+    PortForwardData validData;
+    validData.set_socketid(resp1.socketid());
+    validData.set_sourcetodestination(true);
+    validData.set_buffer(makeX11SetupPacket(x11.proxyCookie));
+    handler.handlePacket(
+        Packet(TerminalPacketType::PORT_FORWARD_DATA, protoToString(validData)),
+        connection);
+    CHECK(connection->sentPackets.empty());
+    REQUIRE(networkHandler->writes[70].size() == 1);
+    CHECK(networkHandler->writes[70][0] == makeX11SetupPacket(x11.localCookie));
+
+    // Second connection sends an invalid cookie: handler must close fd and
+    // notify peer with closed=true.
+    PortForwardDestinationRequest req2;
+    req2.set_fd(11);
+    req2.mutable_destination()->set_name(token);
+    auto resp2 = handler.createDestination(req2);
+    REQUIRE_FALSE(resp2.has_error());
+
+    PortForwardData badData;
+    badData.set_socketid(resp2.socketid());
+    badData.set_sourcetodestination(true);
+    badData.set_buffer(makeX11SetupPacket(string(X11CookieSize, 'x')));
+    handler.handlePacket(
+        Packet(TerminalPacketType::PORT_FORWARD_DATA, protoToString(badData)),
+        connection);
+    CHECK(networkHandler->writes.count(71) == 0);
+    REQUIRE(connection->sentPackets.size() == 1);
+    PortForwardData closed;
+    REQUIRE(closed.ParseFromString(connection->sentPackets[0].getPayload()));
+    CHECK(closed.socketid() == resp2.socketid());
+    CHECK_FALSE(closed.sourcetodestination());
+    CHECK(closed.closed());
+    CHECK(std::find(networkHandler->closedFds.begin(),
+                    networkHandler->closedFds.end(),
+                    71) != networkHandler->closedFds.end());
+  }
+
+  SECTION("routes Unix pipe X11 destination without ssh-agent session bind") {
+    X11Forward x11;
+    x11.destination = token;
+    x11.proxyCookie = string(X11CookieSize, 'p');
+    x11.localCookie = string(X11CookieSize, 'l');
+    x11.endpoint.set_name("/tmp/.X11-unix/X0");
+    handler.setX11Forward(x11);
+    handler.setSshAgentSessionBinds("/tmp/.X11-unix/X0", {"dummy-bind"});
+
+    pipeHandler->connectResults = {80};
+    PortForwardDestinationRequest req;
+    req.set_fd(12);
+    req.mutable_destination()->set_name(token);
+    auto resp = handler.createDestination(req);
+    REQUIRE_FALSE(resp.has_error());
+    REQUIRE(pipeHandler->connectEndpoints.size() == 1);
+    CHECK(pipeHandler->connectEndpoints[0].name() == "/tmp/.X11-unix/X0");
+    CHECK_FALSE(pipeHandler->connectEndpoints[0].has_port());
+    CHECK(pipeHandler->writes.count(80) == 0);
+  }
+}
+
+#ifndef WIN32
+TEST_CASE("PortForwardHandler createX11Source allocates loopback display",
+          "[PortForwardHandler][X11]") {
+  auto networkHandler = make_shared<FakePortForwardSocketHandler>();
+  auto pipeHandler = make_shared<FakePortForwardSocketHandler>();
+  PortForwardHandler handler(networkHandler, pipeHandler);
+
+  const string token1 = string(X11ForwardPrefix) + string(32, '1');
+  const string token2 = string(X11ForwardPrefix) + string(32, '2');
+  const int display1 = handler.createX11Source(token1);
+  const int display2 = handler.createX11Source(token2);
+  REQUIRE(display1 >= 0);
+  REQUIRE(display2 >= 0);
+  REQUIRE(display1 != display2);
+
+  // Connecting to 127.0.0.1:(6000 + display1) produces a destination request
+  // addressed to token1.
+  TcpSocketHandler tcp;
+  SocketEndpoint ep;
+  ep.set_name("127.0.0.1");
+  ep.set_port(6000 + display1);
+  int clientFd = tcp.connect(ep);
+  REQUIRE(clientFd >= 0);
+
+  vector<PortForwardDestinationRequest> requests;
+  vector<PortForwardData> dataToSend;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (requests.empty() && std::chrono::steady_clock::now() < deadline) {
+    handler.update(&requests, &dataToSend, nullptr, /*peerConnected=*/true);
+    if (requests.empty()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+  tcp.close(clientFd);
+  REQUIRE(requests.size() == 1);
+  CHECK(requests[0].destination().name() == token1);
+  CHECK_FALSE(requests[0].destination().has_port());
+}
+#endif
