@@ -293,6 +293,12 @@ void TerminalServer::runJumpHost(
         break;
       }
     }
+    if (!terminalRouter->isCurrentRegistration(serverClientState->getId(),
+                                               terminalFd)) {
+      LOG(INFO) << "Terminal registration superseded for "
+                << serverClientState->getId();
+      break;
+    }
 
     set<int> readFds;
     set<int> writeFds;
@@ -322,6 +328,12 @@ void TerminalServer::runJumpHost(
     // Write readiness only needs to wake the loop; the drain below re-checks
     // it per write.
     const set<int> readyFds = poller.wait(100).readable;
+    if (!terminalRouter->isCurrentRegistration(serverClientState->getId(),
+                                               terminalFd)) {
+      LOG(INFO) << "Terminal registration superseded for "
+                << serverClientState->getId();
+      break;
+    }
 
     try {
       // Read client input before draining, so Ctrl+C can drop the backlog
@@ -567,6 +579,17 @@ void TerminalServer::runTerminal(
         break;
       }
     }
+    if (!terminalRouter->isCurrentRegistration(serverClientState->getId(),
+                                               terminalFd)) {
+      // UserTerminalRouter::acceptNewConnection closes the superseded pipe
+      // immediately when a live terminal re-registers. FdPoller skips closed
+      // descriptors (EBADF), so without this check the pump would keep looping
+      // on a dead fd and never hand the client off to the replacement pump.
+      LOG(INFO) << "Terminal registration superseded for "
+                << serverClientState->getId();
+      terminalEof = true;
+      break;
+    }
 
     // Collect forward fds before locking the connection. Packet handling can
     // hold the forwarding mutex while writing to the connection.
@@ -619,6 +642,13 @@ void TerminalServer::runTerminal(
     poller.setFds(readFds, writeFds, refreshFds);
     socketLock.unlock();
     auto ready = poller.wait(100);
+    if (!terminalRouter->isCurrentRegistration(serverClientState->getId(),
+                                               terminalFd)) {
+      LOG(INFO) << "Terminal registration superseded for "
+                << serverClientState->getId();
+      terminalEof = true;
+      break;
+    }
     auto& readyFds = ready.readable;
 
     try {
