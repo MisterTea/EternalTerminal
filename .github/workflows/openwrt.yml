@@ -107,12 +107,21 @@ jobs:
           name: eternalterminal-openwrt-ipk
           path: bin/openwrt/*.ipk
 
+      - name: Cache OpenWrt rootfs opkg downloads
+        if: ${{ !env.ACT }}
+        uses: actions/cache@v5
+        with:
+          path: .openwrt-opkg-cache
+          key: openwrt-opkg-x86-64-23.05.5-v1
+
       - name: Test OpenWrt package in target rootfs
         shell: bash
         run: |
+          mkdir -p .openwrt-opkg-cache && chmod 777 .openwrt-opkg-cache
           docker run --rm \
             --platform linux/amd64 \
             -v "${GITHUB_WORKSPACE}:/workspace" \
+            -v "${GITHUB_WORKSPACE}/.openwrt-opkg-cache:/opkg-cache" \
             openwrt/rootfs:x86-64-23.05.5 \
             sh -c '
               set -eu
@@ -135,9 +144,29 @@ jobs:
                 -e "/openwrt_routing /d" \
                 -e "/openwrt_telephony /d" \
                 /etc/opkg/distfeeds.conf
-              mkdir -p /var/lock
-              retry opkg update
-              retry opkg install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3
+              mkdir -p /var/lock /var/opkg-lists /opkg-cache/lists /opkg-cache/pkgs
+              used_cached_lists=0
+              if [ -f /opkg-cache/lists/openwrt_core ] && \
+                 [ -f /opkg-cache/lists/openwrt_base ] && \
+                 [ -f /opkg-cache/lists/openwrt_packages ]; then
+                echo "Restoring cached opkg package lists..."
+                cp -a /opkg-cache/lists/. /var/opkg-lists/
+                used_cached_lists=1
+              else
+                retry opkg update
+                cp -a /var/opkg-lists/. /opkg-cache/lists/
+              fi
+              if ! retry opkg --cache /opkg-cache/pkgs install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3; then
+                if [ "$used_cached_lists" -eq 1 ]; then
+                  echo "Install with cached lists failed; refreshing opkg lists..." >&2
+                  retry opkg update
+                  cp -a /var/opkg-lists/. /opkg-cache/lists/
+                  retry opkg --cache /opkg-cache/pkgs install libsodium protobuf libopenssl zlib libstdcpp libunwind8 python3
+                else
+                  exit 1
+                fi
+              fi
+              chmod -R a+rX /opkg-cache
               ipk=$(find /workspace/bin/openwrt -name "eternalterminal*.ipk" | head -n 1)
               if [ -z "$ipk" ]; then
                 echo "Error: No eternalterminal IPK found in /workspace/bin/openwrt"
