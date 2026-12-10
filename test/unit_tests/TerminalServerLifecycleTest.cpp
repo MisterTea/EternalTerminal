@@ -456,4 +456,24 @@ TEST_CASE_METHOD(TerminalSessionFixture,
   waitForSessionEnd();
   checkSessionClosed();
 }
+
+TEST_CASE_METHOD(TerminalSessionFixture,
+                 "Finished session threads are reaped from terminalThreads",
+                 "[TerminalServerLifecycle]") {
+  startSession();
+  waitForInit();
+  REQUIRE(server->terminalThreads.size() == 1);
+  closeTerminal();
+
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    server->reapFinishedThreads();
+    if (server->terminalThreads.empty()) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  CHECK(server->terminalThreads.empty());
+  checkSessionClosed();
+}
 #endif

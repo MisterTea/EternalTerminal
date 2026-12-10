@@ -741,3 +741,22 @@ TEST_CASE("BackedWriter reattach sends packets buffered while detached",
   CHECK(output.getPayload() == "after");
   CHECK(reader.getSequenceNumber() == writer.getSequenceNumber());
 }
+
+TEST_CASE("BackedWriter accounts for per-packet overhead on small packets",
+          "[BackedIO]") {
+  auto handler = make_shared<InMemorySocketHandler>();
+  const int fd = handler->createChannel();
+  const string key = "12345678901234567890123456789012";
+  auto crypto = make_shared<CryptoHandler>(key, 0);
+
+  BackedWriter writer(handler, crypto, fd);
+  const int64_t expectedPerPacket = BackedWriter::packetMemoryBytes(
+      Packet::HEADER_SIZE + crypto_secretbox_MACBYTES);
+  REQUIRE(expectedPerPacket > Packet::HEADER_SIZE + crypto_secretbox_MACBYTES);
+
+  constexpr int kCount = 100;
+  for (int i = 0; i < kCount; ++i) {
+    REQUIRE(writer.write(Packet(1, "")) == BackedWriterWriteState::SUCCESS);
+  }
+  REQUIRE(writer.getBackupSize() == kCount * expectedPerPacket);
+}

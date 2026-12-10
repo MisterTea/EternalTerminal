@@ -81,6 +81,9 @@ class TerminalServer : public ServerConnection {
   void trackUnclaimedResume(const string& id,
                             std::chrono::steady_clock::time_point now);
   void expireUnclaimedResumes(std::chrono::steady_clock::time_point now);
+  // Joins and removes session threads that have finished running so exited
+  // pthreads do not retain stacks and thread descriptors until shutdown.
+  void reapFinishedThreads();
 
   // Call only after run() has exited; it still selects on these fds.
   void shutdownConnections() {
@@ -107,10 +110,15 @@ class TerminalServer : public ServerConnection {
   int disconnectTimeoutSec = 0;
   // Touched only by the run() thread.
   map<string, std::chrono::steady_clock::time_point> unclaimedResumes;
-  /** @brief Guards access to `terminalThreads` and the halt flag. */
+  /** @brief Guards access to `terminalThreads`, `finishedTerminalThreadIds`,
+   * and the halt flag. */
   mutex terminalThreadMutex;
+  /** @brief IDs of session threads that are exiting and ready to be joined. */
+  set<thread::id> finishedTerminalThreadIds;
   /** @brief Local pipe endpoint used to signal terminal/jumphost handoffs. */
   SocketEndpoint routerEndpoint;
+
+  void markCurrentThreadFinished();
 };
 /**
  * @brief Monotonic stamp for how long a terminal has been without a client.
