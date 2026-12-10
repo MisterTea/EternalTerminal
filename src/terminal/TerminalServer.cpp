@@ -282,6 +282,7 @@ void TerminalServer::runJumpHost(
       terminalFd,
       Packet(TerminalPacketType::JUMPHOST_INIT, protoToString(payload)));
 
+  const bool pipeMode = payload.no_pty();
   JumphostPending pending;
   string jumphostInterruptCarry;
   bool holdDroppableForClient = false;
@@ -347,9 +348,10 @@ void TerminalServer::runJumpHost(
             if (packet.getHeader() == TerminalPacketType::TERMINAL_BUFFER) {
               et::TerminalBuffer tb =
                   stringToProto<et::TerminalBuffer>(packet.getPayload());
-              if (WriteBuffer::containsInterruptByte(tb.buffer()) ||
-                  tmuxCcInputRequestsInterrupt(jumphostInterruptCarry,
-                                               tb.buffer())) {
+              if (!pipeMode &&
+                  (WriteBuffer::containsInterruptByte(tb.buffer()) ||
+                   tmuxCcInputRequestsInterrupt(jumphostInterruptCarry,
+                                                tb.buffer()))) {
                 size_t dropped = pending.flushTerminalBuffersIfLarge();
                 if (dropped > 0) {
                   LOG(INFO)
@@ -362,7 +364,10 @@ void TerminalServer::runJumpHost(
                             << " buffered bytes";
                 }
               }
-              tmuxCcRetainIncompleteLine(&jumphostInterruptCarry, tb.buffer());
+              if (!pipeMode) {
+                tmuxCcRetainIncompleteLine(&jumphostInterruptCarry,
+                                           tb.buffer());
+              }
             }
             try {
               terminalSocketHandler->writePacket(terminalFd, packet);
