@@ -589,7 +589,6 @@ int TerminalClient::run(const string& command, const bool noexit) {
 
           connection->writePacket(
               Packet(TerminalPacketType::TERMINAL_BUFFER, protoToString(tb)));
-          keepaliveTime = time(NULL) + keepaliveDuration;
           if (WriteBuffer::containsInterruptByte(s) ||
               tmuxCcInputRequestsInterrupt(consoleInterruptCarry, s)) {
             skipServerRead = true;
@@ -735,13 +734,11 @@ int TerminalClient::run(const string& command, const bool noexit) {
             Packet(TerminalPacketType::PORT_FORWARD_DESTINATION_REQUEST,
                    protoToString(pfr)));
         VLOG(4) << "send PF request";
-        keepaliveTime = time(NULL) + keepaliveDuration;
       }
       for (auto& pwd : dataToSend) {
         connection->writePacket(
             Packet(TerminalPacketType::PORT_FORWARD_DATA, protoToString(pwd)));
         VLOG(4) << "send PF data";
-        keepaliveTime = time(NULL) + keepaliveDuration;
       }
       if (stdioForwardActive && !portForwardHandler->hasActiveStdioForward()) {
         connection->writePacket(Packet(TerminalPacketType::TERMINAL_CLOSE, ""));
@@ -1012,7 +1009,6 @@ void TerminalClient::serviceIdleUntil(const function<bool()>& keepGoing) {
           tb.set_buffer(string(b, rc));
           connection->writePacket(
               Packet(TerminalPacketType::TERMINAL_BUFFER, protoToString(tb)));
-          keepaliveTime = time(NULL) + keepaliveDuration;
         } else if (rc == 0 ||
                    (readErrno != EAGAIN && readErrno != EWOULDBLOCK &&
                     readErrno != EINTR)) {
@@ -1109,6 +1105,9 @@ void TerminalClient::serviceIdleUntil(const function<bool()>& keepGoing) {
           waitingOnKeepalive = true;
         }
       }
+      if (clientFd < 0) {
+        waitingOnKeepalive = false;
+      }
 
       vector<PortForwardDestinationRequest> requests;
       vector<PortForwardData> dataToSend;
@@ -1118,12 +1117,10 @@ void TerminalClient::serviceIdleUntil(const function<bool()>& keepGoing) {
         connection->writePacket(
             Packet(TerminalPacketType::PORT_FORWARD_DESTINATION_REQUEST,
                    protoToString(pfr)));
-        keepaliveTime = time(NULL) + keepaliveDuration;
       }
       for (auto& pwd : dataToSend) {
         connection->writePacket(
             Packet(TerminalPacketType::PORT_FORWARD_DATA, protoToString(pwd)));
-        keepaliveTime = time(NULL) + keepaliveDuration;
       }
     } catch (const MalformedPacketError& ex) {
       LOG(WARNING) << "Reconnecting after malformed server packet: "
