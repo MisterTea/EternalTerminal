@@ -589,14 +589,20 @@ int TerminalClient::run(const string& command, const bool noexit) {
 
           connection->writePacket(
               Packet(TerminalPacketType::TERMINAL_BUFFER, protoToString(tb)));
-          if (WriteBuffer::containsInterruptByte(s) ||
-              tmuxCcInputRequestsInterrupt(consoleInterruptCarry, s)) {
+          // A pipe session's stdin is data: 0x03 is not a Ctrl+C there, and
+          // dropping output would corrupt a binary stream (the server skips
+          // its flush for pipe mode too).
+          if (!noPty &&
+              (WriteBuffer::containsInterruptByte(s) ||
+               tmuxCcInputRequestsInterrupt(consoleInterruptCarry, s))) {
             skipServerRead = true;
             consoleOut.filterDroppable();
             LOG(INFO) << "Interrupt from stdin (" << s.size()
                       << " bytes), consoleOut=" << consoleOut.size();
           }
-          tmuxCcRetainIncompleteLine(&consoleInterruptCarry, s);
+          if (!noPty) {
+            tmuxCcRetainIncompleteLine(&consoleInterruptCarry, s);
+          }
         }
       }
 
@@ -786,7 +792,7 @@ int TerminalClient::run(const string& command, const bool noexit) {
       waitingOnKeepalive = false;
     } catch (const runtime_error& re) {
       STERROR << "Error: " << re.what();
-      CLOG(INFO, "stdout") << "Connection closing because of error: "
+      CLOG(INFO, "stderr") << "Connection closing because of error: "
                            << re.what() << endl;
       lock_guard<recursive_mutex> guard(shutdownMutex);
       shuttingDown = true;
@@ -820,7 +826,8 @@ int TerminalClient::run(const string& command, const bool noexit) {
     }
     consoleSetupGuard.teardown();
   }
-  if (!stdioForwardActive) {
+  // A pipe session's stdout ends with the remote command's last byte.
+  if (!stdioForwardActive && !noPty) {
     CLOG(INFO, "stdout") << "Session terminated" << endl;
   }
   if (wantRemoteExitStatus && haveRemoteExitStatus) {

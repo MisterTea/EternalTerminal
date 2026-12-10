@@ -237,7 +237,7 @@ set<int> TcpSocketHandler::listen(const SocketEndpoint& endpoint) {
       LOG(WARNING) << "Error binding " << p->ai_family << "/" << p->ai_socktype
                    << "/" << p->ai_protocol << ": " << localErrno << " "
                    << strerror(localErrno);
-      CLOG(INFO, "stdout") << "Error binding " << p->ai_family << "/"
+      CLOG(INFO, "stderr") << "Error binding " << p->ai_family << "/"
                            << p->ai_socktype << "/" << p->ai_protocol << ": "
                            << localErrno << " " << strerror(localErrno) << endl;
       stringstream oss;

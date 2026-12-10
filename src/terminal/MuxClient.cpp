@@ -365,7 +365,7 @@ bool MuxClient::newSession(const string& command, bool wantTty, int stdinFd,
 
 int MuxClient::runCtlCommand(const string& command) {
   if (!connect()) {
-    CLOG(INFO, "stdout") << "Control socket connect failed: " << path << endl;
+    CLOG(INFO, "stderr") << "Control socket connect failed: " << path << endl;
     return 1;
   }
   string cmd = command;
@@ -375,7 +375,7 @@ int MuxClient::runCtlCommand(const string& command) {
   if (cmd == "check") {
     uint32_t pid = 0;
     if (!aliveCheck(&pid)) {
-      CLOG(INFO, "stdout") << "Master alive check failed" << endl;
+      CLOG(INFO, "stderr") << "Master alive check failed" << endl;
       return 1;
     }
     CLOG(INFO, "stdout") << "Master running (pid=" << pid << ")" << endl;
@@ -383,14 +383,14 @@ int MuxClient::runCtlCommand(const string& command) {
   }
   if (cmd == "exit") {
     if (!terminateMaster()) {
-      CLOG(INFO, "stdout") << "Failed to terminate master" << endl;
+      CLOG(INFO, "stderr") << "Failed to terminate master" << endl;
       return 1;
     }
     return 0;
   }
   if (cmd == "stop") {
     if (!stopListening()) {
-      CLOG(INFO, "stdout") << "Failed to stop master listener" << endl;
+      CLOG(INFO, "stderr") << "Failed to stop master listener" << endl;
       return 1;
     }
     return 0;
@@ -398,12 +398,12 @@ int MuxClient::runCtlCommand(const string& command) {
   if (cmd == "forward" || cmd == "cancel") {
     // Forward/cancel require tunnel specs on the command line; handled by
     // TerminalClientMain which calls openForward/closeForward directly.
-    CLOG(INFO, "stdout") << "-O " << cmd
+    CLOG(INFO, "stderr") << "-O " << cmd
                          << " requires tunnel options (-t) on this invocation"
                          << endl;
     return 1;
   }
-  CLOG(INFO, "stdout") << "Unsupported -O command: " << command << endl;
+  CLOG(INFO, "stderr") << "Unsupported -O command: " << command << endl;
   return 1;
 }
 

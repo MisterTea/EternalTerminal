@@ -198,7 +198,7 @@ TEST_CASE_METHOD(ClientMainFixture, "et prints help and version",
   REQUIRE_FALSE(sshVersion.output.empty());
 
   MainResult noHost = run(args({}));
-  REQUIRE(noHost.exitCode == 0);
+  REQUIRE(noHost.exitCode == 1);
   REQUIRE(contains(noHost.output, "Missing host to connect to"));
 }
 
@@ -219,7 +219,7 @@ TEST_CASE_METHOD(ClientMainFixture, "et rejects bad option values",
 
   SECTION("Keepalive out of range") {
     MainResult result = run(args({"--keepalive", "0", "somehost"}));
-    REQUIRE(result.exitCode == 0);
+    REQUIRE(result.exitCode == 1);
     REQUIRE(contains(result.output, "Keep-alive duration must"));
   }
 
