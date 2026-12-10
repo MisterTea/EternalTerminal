@@ -156,13 +156,13 @@ class FakeConsole : public Console {
 
   /** @brief Up to `max` bytes the client wrote, or empty if none are ready. */
   string readAvailableTerminalData(size_t max) {
-    if (!hasTerminalData()) {
-      return "";
-    }
     int fd;
     {
       lock_guard<recursive_mutex> lock(_mutex);
       fd = serverClientFd;
+      if (fd < 0 || !socketHandler->hasData(fd)) {
+        return "";
+      }
     }
     string s(max, '\0');
     const ssize_t n = socketHandler->read(fd, &s[0], max);

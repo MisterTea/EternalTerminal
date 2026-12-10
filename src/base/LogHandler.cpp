@@ -85,24 +85,12 @@ void LogHandler::rolloutHandler(const char* filename, std::size_t size) {
   // the shared directory before that reopen.
 }
 
-void LogHandler::setupStdoutLogger() {
-  el::Logger* stdoutLogger = el::Loggers::getLogger("stdout");
-  // Easylogging configurations
-  el::Configurations stdoutConf;
-  stdoutConf.setToDefault();
-  // Values are always std::string
-  stdoutConf.setGlobally(el::ConfigurationType::Format, "%msg");
-  stdoutConf.setGlobally(el::ConfigurationType::ToStandardOutput, "true");
-  stdoutConf.setGlobally(el::ConfigurationType::ToFile, "false");
-  el::Loggers::reconfigureLogger(stdoutLogger, stdoutConf);
-}
-
 string LogHandler::createLogFile(const string& path, const string& filename) {
   string fullFname = path + "/" + filename;
   try {
     fs::create_directories(path);
   } catch (const fs::filesystem_error& fse) {
-    CLOG(ERROR, "stdout") << "Cannot create logfile directory: " << fse.what()
+    CLOG(ERROR, "stderr") << "Cannot create logfile directory: " << fse.what()
                           << endl;
     throw std::runtime_error("Cannot create logfile directory: " +
                              string(fse.what()));
@@ -182,6 +170,35 @@ void writeBestEffort(int fd, const char* data, size_t len) {
 }
 }  // namespace
 
+void LogHandler::setupConsoleLoggers() {
+  // easylogging++ can only write a logger to std::cout or a file, so the
+  // "stderr" logger has both off and this callback does the writing.
+  class StderrDispatcher : public el::LogDispatchCallback {
+   protected:
+    void handle(const el::LogDispatchData* data) noexcept override {
+      auto* message = data->logMessage();
+      if (message->logger()->id() != "stderr" ||
+          data->dispatchAction() != el::base::DispatchAction::NormalLog) {
+        return;
+      }
+      auto msg = message->logger()->logBuilder()->build(message, true);
+      LogHandler::writeUserStderr(msg.data(), msg.size());
+    }
+  };
+
+  el::Configurations conf;
+  conf.setToDefault();
+
+  // Values are always std::string
+  conf.setGlobally(el::ConfigurationType::Format, "%msg");
+  conf.setGlobally(el::ConfigurationType::ToStandardOutput, "true");
+  conf.setGlobally(el::ConfigurationType::ToFile, "false");
+  el::Loggers::reconfigureLogger(el::Loggers::getLogger("stdout"), conf);
+  conf.setGlobally(el::ConfigurationType::ToStandardOutput, "false");
+  el::Loggers::reconfigureLogger(el::Loggers::getLogger("stderr"), conf);
+  el::Helpers::installLogDispatchCallback<StderrDispatcher>("StderrDispatcher");
+}
+
 void LogHandler::stderrToFile(const string& path,
                               const string& stderrFilename) {
   // Keep a copy of the terminal stderr. freopen below replaces fd 2 with the
@@ -211,6 +228,13 @@ bool LogHandler::forwardSubprocessStderr(const char* data, size_t len) {
     writeBestEffort(current, data, len);
   }
   return true;
+}
+
+void LogHandler::writeUserStderr(const char* data, size_t len) {
+  if (!forwardSubprocessStderr(data, len)) {
+    std::cerr.write(data, len);
+    std::cerr.flush();
+  }
 }
 
 void LogHandler::releasePreservedUserStderr() {

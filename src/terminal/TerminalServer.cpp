@@ -420,7 +420,7 @@ void TerminalServer::runJumpHost(
       }
     } catch (const runtime_error& re) {
       STERROR << "Jumphost Error: " << re.what();
-      CLOG(INFO, "stdout") << "ERROR: " << re.what();
+      CLOG(INFO, "stderr") << "ERROR: " << re.what();
       serverClientState->closeSocket();
     }
   }
@@ -888,7 +888,7 @@ void TerminalServer::runTerminal(
       }
     } catch (const runtime_error& re) {
       STERROR << "Error: " << re.what();
-      CLOG(INFO, "stdout") << "Error: " << re.what();
+      CLOG(INFO, "stderr") << "Error: " << re.what();
       serverClientState->closeSocket();
       // recoverClient() resumes this session after a transient disconnect.
     }

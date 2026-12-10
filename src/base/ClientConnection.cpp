@@ -52,7 +52,7 @@ bool ClientConnection::connect() {
         STERROR << "Error connecting to server: " << response.status() << ": "
                 << response.error();
       }
-      CLOG(INFO, "stdout") << "Error connecting to server: "
+      CLOG(INFO, "stderr") << "Error connecting to server: "
                            << response.status() << ": " << response.error()
                            << endl;
       string s = string("Error connecting to server: ") +
@@ -247,7 +247,7 @@ void ClientConnection::pollReconnect() {
           } else if (response.status() != RETURNING_CLIENT) {
             STERROR << "Error reconnecting to server: " << response.status()
                     << ": " << response.error();
-            CLOG(INFO, "stdout")
+            CLOG(INFO, "stderr")
                 << "Error reconnecting to server: " << response.status() << ": "
                 << response.error() << endl;
             socketHandler->close(newSocketFd);

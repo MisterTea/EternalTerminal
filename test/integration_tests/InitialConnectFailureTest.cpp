@@ -195,7 +195,7 @@ void expectInitialConnectGivesUp(const ReproResult& result, bool checkAccepts) {
 #ifndef WIN32
 void configureReproLogging(int* argc, char*** argv) {
   el::Configurations defaultConf = LogHandler::setupLogHandler(argc, argv);
-  LogHandler::setupStdoutLogger();
+  LogHandler::setupConsoleLoggers();
   defaultConf.setGlobally(el::ConfigurationType::ToStandardOutput, "true");
   defaultConf.setGlobally(el::ConfigurationType::ToFile, "false");
   el::Loggers::reconfigureLogger("default", defaultConf);

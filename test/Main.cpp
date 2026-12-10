@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
   // Setup easylogging configurations
   el::Configurations defaultConf =
       et::LogHandler::setupLogHandler(&argc, &argv);
-  et::LogHandler::setupStdoutLogger();
+  et::LogHandler::setupConsoleLoggers();
   // el::Loggers::setVerboseLevel(9);
 
   et::HandleTerminate();

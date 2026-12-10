@@ -154,6 +154,42 @@ TEST_CASE(
   REQUIRE(result.find(banner) == string::npos);
 }
 
+// Puts the process stderr back after a test pointed it at a pipe standing in
+// for the terminal and let setupLogFiles redirect it into a log file.
+struct RestoreStderr {
+  int saved;
+  int terminalRead;
+  string logDir;
+  ~RestoreStderr() {
+    LogHandler::releasePreservedUserStderr();
+    fflush(stderr);
+    if (saved >= 0) {
+      dup2(saved, STDERR_FILENO);
+      ::close(saved);
+    }
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    if (terminalRead >= 0) {
+      ::close(terminalRead);
+    }
+    std::error_code ec;
+    fs::remove_all(logDir, ec);
+  }
+};
+
+string readStderrLogs(const string& logDir) {
+  string logText;
+  for (const auto& entry : fs::directory_iterator(logDir)) {
+    if (entry.path().filename().string().find("-stderr-") == string::npos) {
+      continue;
+    }
+    std::ifstream in(entry.path());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    logText.append(ss.str());
+  }
+  return logText;
+}
+
 TEST_CASE("SSH auth banner reaches the terminal after stderr is logged",
           "[SubprocessUtils][issue769]") {
   // The client freopen's stderr onto etclient-stderr-*.log unless
@@ -168,26 +204,7 @@ TEST_CASE("SSH auth banner reaches the terminal after stderr is logged",
   ::close(termPipe[1]);
 
   const string logDir = test::makeTempDir("et_banner");
-  struct RestoreStderr {
-    int saved;
-    int terminalRead;
-    string logDir;
-    ~RestoreStderr() {
-      LogHandler::releasePreservedUserStderr();
-      fflush(stderr);
-      if (saved >= 0) {
-        dup2(saved, STDERR_FILENO);
-        ::close(saved);
-      }
-      setvbuf(stderr, nullptr, _IONBF, 0);
-      if (terminalRead >= 0) {
-        ::close(terminalRead);
-      }
-      std::error_code ec;
-      fs::remove_all(logDir, ec);
-    }
-  } restore{savedStderr, termPipe[0], logDir};
-
+  RestoreStderr restore{savedStderr, termPipe[0], logDir};
   el::Configurations conf;
   conf.setToDefault();
   LogHandler::setupLogFiles(&conf, logDir, "etclient", false, true);
@@ -262,17 +279,7 @@ TEST_CASE("SSH auth banner reaches the terminal after stderr is logged",
   }
   worker.join();
 
-  string logText;
-  for (const auto& entry : fs::directory_iterator(logDir)) {
-    const string name = entry.path().filename().string();
-    if (name.find("-stderr-") == string::npos) {
-      continue;
-    }
-    std::ifstream in(entry.path());
-    std::stringstream ss;
-    ss << in.rdbuf();
-    logText.append(ss.str());
-  }
+  const string logText = readStderrLogs(logDir);
 
   if (threadError) {
     std::rethrow_exception(threadError);
@@ -297,6 +304,55 @@ TEST_CASE("SSH auth banner reaches the terminal after stderr is logged",
   REQUIRE(logCount == 1);
   REQUIRE(result.find(credential) != string::npos);
   REQUIRE(result.find(banner) == string::npos);
+}
+
+TEST_CASE("stderr logger reaches the terminal after stderr is logged",
+          "[LogHandler]") {
+  // Diagnostics such as "Error connecting to server" must reach the terminal
+  // even though the client freopen's stderr onto etclient-stderr-*.log, and
+  // must stay off stdout, which carries the remote command's bytes in -T.
+  int termPipe[2];
+  REQUIRE(pipe(termPipe) == 0);
+  int savedStderr = dup(STDERR_FILENO);
+  REQUIRE(savedStderr >= 0);
+  REQUIRE(dup2(termPipe[1], STDERR_FILENO) == STDERR_FILENO);
+  ::close(termPipe[1]);
+  const string logDir = test::makeTempDir("et_stderr_logger");
+  RestoreStderr restore{savedStderr, termPipe[0], logDir};
+
+  el::Configurations conf;
+  conf.setToDefault();
+  LogHandler::setupLogFiles(&conf, logDir, "etclient", false, true);
+
+  const string message = "Error connecting to server: 1: reject";
+  struct SavedStream {
+    ~SavedStream() { reset(); }
+    void reset() {
+      if (savedOut) {
+        std::cout.rdbuf(savedOut);
+      }
+    }
+    std::ostringstream out;
+    std::streambuf* savedOut = std::cout.rdbuf(out.rdbuf());
+  } stream;
+
+  CLOG(INFO, "stderr") << message << endl;
+  el::Loggers::flushAll();
+  stream.reset();
+  string streamed;
+  char buf[512];
+  struct pollfd pfd = {termPipe[0], POLLIN, 0};
+  while (streamed.find(message) == string::npos && poll(&pfd, 1, 1000) > 0) {
+    const ssize_t n = read(termPipe[0], buf, sizeof(buf));
+    if (n <= 0) {
+      break;
+    }
+    streamed.append(buf, static_cast<size_t>(n));
+  }
+
+  REQUIRE(streamed.find(message) != string::npos);
+  REQUIRE(readStderrLogs(logDir).find(message) != string::npos);
+  REQUIRE(stream.out.str().find(message) == string::npos);
 }
 
 TEST_CASE(

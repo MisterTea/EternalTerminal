@@ -792,14 +792,8 @@ int TerminalClient::run(const string& command, const bool noexit) {
       waitingOnKeepalive = false;
     } catch (const runtime_error& re) {
       STERROR << "Error: " << re.what();
-      if (noPty || stdioForwardActive) {
-        // stdout carries the remote command's bytes.
-        std::cerr << "Connection closing because of error: " << re.what()
-                  << endl;
-      } else {
-        CLOG(INFO, "stdout")
-            << "Connection closing because of error: " << re.what() << endl;
-      }
+      CLOG(INFO, "stderr") << "Connection closing because of error: "
+                           << re.what() << endl;
       lock_guard<recursive_mutex> guard(shutdownMutex);
       shuttingDown = true;
     }

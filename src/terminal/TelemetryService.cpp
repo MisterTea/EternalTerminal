@@ -55,7 +55,7 @@ sole::uuid loadTelemetryId() {
     throw std::runtime_error("Missing telemetry identifier");
   }
   if (created) {
-    CLOG(INFO, "stdout")
+    CLOG(INFO, "stderr")
         << "Eternal Terminal collects crashes and errors in order to help us "
            "improve your experience.\nThe data collected is anonymous.\nYou "
            "can opt-out of telemetry by setting the environment variable "
@@ -113,7 +113,8 @@ class TelemetryDispatcher : public el::LogDispatchCallback {
   void handle(const el::LogDispatchData* data) noexcept override {
     if (TelemetryService::exists() &&
         data->dispatchAction() == el::base::DispatchAction::NormalLog &&
-        data->logMessage()->logger()->id() != "stdout") {
+        data->logMessage()->logger()->id() != "stdout" &&
+        data->logMessage()->logger()->id() != "stderr") {
       // Put the message on the fist line to make a better header
       auto logText =
           data->logMessage()->message() + "\n" +
@@ -189,7 +190,7 @@ TelemetryService::TelemetryService(bool _allow, const string& databasePath,
 #endif
     } catch (const std::exception& e) {
       allowed = false;
-      CLOG(WARNING, "stdout") << "Disabling telemetry: " << e.what();
+      CLOG(WARNING, "stderr") << "Disabling telemetry: " << e.what();
       return;
     }
 
