@@ -126,12 +126,45 @@ struct TestTerminalClient : public TerminalClient {
   int socketFd() { return connection->getSocketFd(); }
 };
 
+struct BlackholeSocketHandler : public PipeSocketHandler {
+  std::atomic<bool> blackhole{false};
+  std::atomic<int> connectCount{0};
+
+  int connect(const SocketEndpoint& endpoint) override {
+    connectCount.fetch_add(1);
+    blackhole.store(false);
+    return PipeSocketHandler::connect(endpoint);
+  }
+
+  bool hasData(int fd) override {
+    if (blackhole.load()) {
+      return false;
+    }
+    return PipeSocketHandler::hasData(fd);
+  }
+
+  ssize_t read(int fd, void* buf, size_t count) override {
+    if (blackhole.load()) {
+      SetErrno(EAGAIN);
+      return -1;
+    }
+    return PipeSocketHandler::read(fd, buf, count);
+  }
+
+  ssize_t write(int fd, const void* buf, size_t count) override {
+    if (blackhole.load()) {
+      return static_cast<ssize_t>(count);
+    }
+    return PipeSocketHandler::write(fd, buf, count);
+  }
+};
+
 struct AgentProxySession {
   string pipeDirectory;
   shared_ptr<PipeSocketHandler> serverSocketHandler;
   shared_ptr<PipeSocketHandler> routerSocketHandler;
   shared_ptr<PipeSocketHandler> consoleSocketHandler;
-  shared_ptr<PipeSocketHandler> clientSocketHandler;
+  shared_ptr<BlackholeSocketHandler> clientSocketHandler;
   shared_ptr<PipeSocketHandler> clientPipeSocketHandler;
   shared_ptr<FakeUserTerminal> fakeUserTerminal;
   shared_ptr<FakeConsole> console;
@@ -150,7 +183,7 @@ struct AgentProxySession {
     serverSocketHandler = make_shared<PipeSocketHandler>();
     routerSocketHandler = make_shared<PipeSocketHandler>();
     consoleSocketHandler = make_shared<PipeSocketHandler>();
-    clientSocketHandler = make_shared<PipeSocketHandler>();
+    clientSocketHandler = make_shared<BlackholeSocketHandler>();
     clientPipeSocketHandler = make_shared<PipeSocketHandler>();
 
     pipeDirectory = test::makeTempDir("et_agent_proxy");
@@ -178,12 +211,13 @@ struct AgentProxySession {
   }
 
   void startClient(bool forwardSshAgent, bool resumeSavedSession,
-                   const string& identityAgent = "") {
+                   const string& identityAgent = "",
+                   int keepaliveDuration = MAX_CLIENT_KEEP_ALIVE_DURATION) {
     console = make_shared<FakeConsole>(consoleSocketHandler);
     client = make_shared<TestTerminalClient>(
         clientSocketHandler, clientPipeSocketHandler, serverEndpoint, id,
         passkey, console, false, "", "", forwardSshAgent, identityAgent,
-        MAX_CLIENT_KEEP_ALIVE_DURATION, vector<pair<string, string>>(),
+        keepaliveDuration, vector<pair<string, string>>(),
         /*noPty=*/false, /*command=*/"", vector<string>(),
         /*stdioForward=*/"", /*maxConnectAttempts=*/3, resumeSavedSession);
     clientThread = thread([this]() { client->run("", false); });
@@ -660,5 +694,25 @@ TEST_CASE("TerminalClient rejects servers without X11 forwarding support",
   serverConn->shutdown();
   ::remove(ep.name().c_str());
   test::removeTempDir(dir);
+}
+
+TEST_CASE("TerminalClient keepalive is not starved by outbound stdin writes",
+          "[TerminalClient]") {
+  AgentProxySession session;
+  session.startClient(/*forwardSshAgent=*/false, /*resumeSavedSession=*/false,
+                      /*identityAgent=*/"", /*keepaliveDuration=*/1);
+  REQUIRE(session.clientSocketHandler->connectCount.load() == 1);
+
+  // Silently drop traffic to/from the server while continuously sending stdin
+  // faster than keepaliveDuration; keepalive must still time out and reconnect.
+  session.clientSocketHandler->blackhole.store(true);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (session.clientSocketHandler->connectCount.load() < 2 &&
+         std::chrono::steady_clock::now() < deadline) {
+    session.console->simulateKeystrokes("x");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  }
+  REQUIRE(session.clientSocketHandler->connectCount.load() >= 2);
 }
 #endif
