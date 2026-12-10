@@ -32,6 +32,27 @@ class BackedWriter {
   static const int64_t MAX_BACKUP_BYTES = 64 * 1024 * 1024;
   /** @brief Max bytes buffered while disconnected before blocking (64MB). */
   static const int64_t DISCONNECT_BUFFER_BYTES = 64 * 1024 * 1024;
+  /**
+   * @brief Estimated per-entry container and allocator overhead in
+   * backupBuffer.
+   *
+   * Encrypted payloads always include the 16-byte secretbox MAC, which exceeds
+   * libstdc++'s 15-byte SSO buffer and forces a heap allocation per packet.
+   * Accounting for this keeps actual RSS within MAX_BACKUP_BYTES even under
+   * streams of small packets (e.g. keepalives and interactive echoes).
+   */
+  static constexpr int64_t PACKET_OVERHEAD_BYTES =
+      static_cast<int64_t>(sizeof(Packet)) + 16;
+
+  /** @brief Estimated memory footprint (bytes) of one queued packet. */
+  static int64_t packetMemoryBytes(int64_t wireLength) {
+    return wireLength + PACKET_OVERHEAD_BYTES;
+  }
+
+  /** @brief Estimated memory footprint (bytes) of a stored Packet. */
+  static int64_t packetMemoryBytes(const Packet& packet) {
+    return packetMemoryBytes(packet.length());
+  }
 
   /**
    * @brief Creates a writer bound to a socket and crypto pair.
@@ -103,6 +124,14 @@ class BackedWriter {
    * @brief Returns the total number of packets written since construction.
    */
   inline int64_t getSequenceNumber() { return sequenceNumber; }
+
+  /**
+   * @brief Returns the accounted memory usage (bytes) of buffered packets.
+   */
+  inline int64_t getBackupSize() {
+    lock_guard<std::mutex> guard(recoverMutex);
+    return backupSize;
+  }
 
  protected:
   /** @brief Synchronizes access to socket state and backup buffer. */
