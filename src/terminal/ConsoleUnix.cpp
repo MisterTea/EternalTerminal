@@ -73,12 +73,23 @@ ConsoleInputStatus Console::readInput(const set<int>& /*readyFds*/,
 void StdioConsole::setup() {
   setSocketBlocking(STDIN_FILENO, false);
   setSocketBlocking(STDOUT_FILENO, false);
+  // macOS poll() returns POLLNVAL at once for an open /dev/tty
+  // (`et host </dev/tty`), so the client loop would never sleep. Read
+  // keystrokes from the terminal on stdout instead, as et 7.0 did.
+  struct pollfd in = {STDIN_FILENO, POLLIN, 0};
+  const int outFlags = fcntl(STDOUT_FILENO, F_GETFL, 0);
+  pollStdin = !(::poll(&in, 1, 0) == 1 && (in.revents & POLLNVAL) != 0 &&
+                isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
+                outFlags >= 0 && (outFlags & O_ACCMODE) != O_WRONLY);
 }
 
 vector<int> StdioConsole::getInputPollFds() {
   // Keystrokes arrive on stdin. stdout is polled too because launchers such
   // as nohup(1) replace it with a regular file while leaving the tty on stdin;
   // reading that descriptor fails and disables input instead of spinning.
+  if (!pollStdin) {
+    return {STDOUT_FILENO};
+  }
   return {STDOUT_FILENO, STDIN_FILENO};
 }
 

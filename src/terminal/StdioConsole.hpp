@@ -19,6 +19,10 @@ class StdioConsole : public Console {
   vector<int> getInputPollFds() override;
   int getOutputPollFd() override;
   ConsoleInputStatus readInput(const set<int>& readyFds, string* out) override;
+
+ protected:
+  /** @brief False when stdin cannot be polled and keys are read from stdout. */
+  bool pollStdin = true;
 };
 }  // namespace et
 
