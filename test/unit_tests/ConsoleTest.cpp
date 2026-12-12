@@ -1,4 +1,7 @@
+#include "BinaryStdioConsole.hpp"
 #include "Console.hpp"
+#include "PollSet.hpp"
+#include "PseudoTerminalConsole.hpp"
 #include "RawSocketUtils.hpp"
 #include "TestHeaders.hpp"
 #include "TestSocketPair.hpp"
@@ -71,3 +74,120 @@ TEST_CASE("Console writeSome delivers bytes to the fd", "[Console]") {
   closeTestFd(sockets[1]);
 #endif
 }
+
+#ifndef WIN32
+TEST_CASE("StdioConsole handles /dev/tty stdin without spinning", "[Console]") {
+  int masterFd = -1;
+  const pid_t pid = ::forkpty(&masterFd, nullptr, nullptr, nullptr);
+  REQUIRE(pid >= 0);
+
+  if (pid == 0) {
+    const int savedStdout = ::dup(STDOUT_FILENO);
+    if (savedStdout < 0) _exit(10);
+
+    // Normal pty stdin and stdout poll both descriptors.
+    {
+      BinaryStdioConsole normal;
+      normal.setup();
+      if (normal.getInputPollFds() != vector<int>{STDOUT_FILENO, STDIN_FILENO})
+        _exit(11);
+    }
+
+    // Redirect stdin to /dev/tty while keeping the pty on stdout.
+    const int ttyFd = ::open("/dev/tty", O_RDONLY);
+    if (ttyFd < 0 || ::dup2(ttyFd, STDIN_FILENO) < 0) _exit(12);
+    if (ttyFd != STDIN_FILENO) ::close(ttyFd);
+
+    PseudoTerminalConsole console;
+    console.setup();
+    const vector<int> pollFds = console.getInputPollFds();
+#ifdef __APPLE__
+    if (pollFds != vector<int>{STDOUT_FILENO}) _exit(13);
+#else
+    if (pollFds != vector<int>{STDOUT_FILENO, STDIN_FILENO}) _exit(13);
+#endif
+
+    // Idle wait must sleep for the timeout rather than spinning.
+    PollSet ps;
+    for (int fd : pollFds) {
+      ps.watch(fd, true, false);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!ps.waitReadable(50).empty() ||
+        std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(35)) {
+      _exit(14);
+    }
+
+    // Keystrokes still arrive in raw mode through stdout.
+    const char readyMarker = 'R';
+    if (::write(STDOUT_FILENO, &readyMarker, 1) != 1) _exit(15);
+    const set<int> ready = ps.waitReadable(1000);
+    if (ready.empty()) _exit(16);
+    string input;
+    if (console.readInput(ready, &input) != ConsoleInputStatus::DATA ||
+        input != "k") {
+      _exit(17);
+    }
+    console.teardown();
+
+    // Scope guard: non-tty stdout leaves stdin in the poll set.
+    int pipeFds[2];
+    if (::pipe(pipeFds) != 0 || ::dup2(pipeFds[1], STDOUT_FILENO) < 0)
+      _exit(18);
+    {
+      BinaryStdioConsole pipedOut;
+      pipedOut.setup();
+      if (pipedOut.getInputPollFds() !=
+          vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
+        _exit(19);
+      }
+    }
+    ::close(pipeFds[0]);
+    ::close(pipeFds[1]);
+
+    // Scope guard: write-only tty stdout leaves stdin in the poll set.
+    const char* slaveName = ::ttyname(savedStdout);
+    if (!slaveName) _exit(20);
+    const int wronlyTty = ::open(slaveName, O_WRONLY);
+    if (wronlyTty < 0 || ::dup2(wronlyTty, STDOUT_FILENO) < 0) _exit(21);
+    if (wronlyTty != STDOUT_FILENO) ::close(wronlyTty);
+    {
+      BinaryStdioConsole writeOnlyOut;
+      writeOnlyOut.setup();
+      if (writeOnlyOut.getInputPollFds() !=
+          vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
+        _exit(22);
+      }
+    }
+
+    // Scope guard: closed stdin is not a tty and stays in the poll set.
+    if (::dup2(savedStdout, STDOUT_FILENO) < 0) _exit(23);
+    ::close(STDIN_FILENO);
+    {
+      BinaryStdioConsole closedIn;
+      closedIn.setup();
+      if (closedIn.getInputPollFds() !=
+          vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
+        _exit(24);
+      }
+    }
+    ::close(savedStdout);
+    _exit(0);
+  }
+
+  struct pollfd pfd = {masterFd, POLLIN, 0};
+  if (::poll(&pfd, 1, 2000) > 0 && (pfd.revents & POLLIN) != 0) {
+    char marker = 0;
+    if (::read(masterFd, &marker, 1) == 1 && marker == 'R') {
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      const char key = 'k';
+      (void)::write(masterFd, &key, 1);
+    }
+  }
+  int status = 0;
+  REQUIRE(::waitpid(pid, &status, 0) == pid);
+  ::close(masterFd);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+}
+#endif
