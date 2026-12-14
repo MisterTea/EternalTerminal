@@ -5,6 +5,9 @@
 #include "RawSocketUtils.hpp"
 #include "TestHeaders.hpp"
 #include "TestSocketPair.hpp"
+#ifndef WIN32
+#include "UserSocketOps.hpp"
+#endif
 
 using namespace et;
 using namespace et::test;
@@ -83,28 +86,30 @@ TEST_CASE("StdioConsole handles /dev/tty stdin without spinning", "[Console]") {
 
   if (pid == 0) {
     const int savedStdout = ::dup(STDOUT_FILENO);
-    if (savedStdout < 0) _exit(10);
+    if (savedStdout < 0) UserSocketOps::coverageExit(10);
 
     // Normal pty stdin and stdout poll both descriptors.
     {
       BinaryStdioConsole normal;
       normal.setup();
       if (normal.getInputPollFds() != vector<int>{STDOUT_FILENO, STDIN_FILENO})
-        _exit(11);
+        UserSocketOps::coverageExit(11);
     }
 
     // Redirect stdin to /dev/tty while keeping the pty on stdout.
     const int ttyFd = ::open("/dev/tty", O_RDONLY);
-    if (ttyFd < 0 || ::dup2(ttyFd, STDIN_FILENO) < 0) _exit(12);
+    if (ttyFd < 0 || ::dup2(ttyFd, STDIN_FILENO) < 0)
+      UserSocketOps::coverageExit(12);
     if (ttyFd != STDIN_FILENO) ::close(ttyFd);
 
     PseudoTerminalConsole console;
     console.setup();
     const vector<int> pollFds = console.getInputPollFds();
 #ifdef __APPLE__
-    if (pollFds != vector<int>{STDOUT_FILENO}) _exit(13);
+    if (pollFds != vector<int>{STDOUT_FILENO}) UserSocketOps::coverageExit(13);
 #else
-    if (pollFds != vector<int>{STDOUT_FILENO, STDIN_FILENO}) _exit(13);
+    if (pollFds != vector<int>{STDOUT_FILENO, STDIN_FILENO})
+      UserSocketOps::coverageExit(13);
 #endif
 
     // Idle wait must sleep for the timeout rather than spinning.
@@ -115,31 +120,32 @@ TEST_CASE("StdioConsole handles /dev/tty stdin without spinning", "[Console]") {
     const auto t0 = std::chrono::steady_clock::now();
     if (!ps.waitReadable(50).empty() ||
         std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(35)) {
-      _exit(14);
+      UserSocketOps::coverageExit(14);
     }
 
     // Keystrokes still arrive in raw mode through stdout.
     const char readyMarker = 'R';
-    if (::write(STDOUT_FILENO, &readyMarker, 1) != 1) _exit(15);
+    if (::write(STDOUT_FILENO, &readyMarker, 1) != 1)
+      UserSocketOps::coverageExit(15);
     const set<int> ready = ps.waitReadable(1000);
-    if (ready.empty()) _exit(16);
+    if (ready.empty()) UserSocketOps::coverageExit(16);
     string input;
     if (console.readInput(ready, &input) != ConsoleInputStatus::DATA ||
         input != "k") {
-      _exit(17);
+      UserSocketOps::coverageExit(17);
     }
     console.teardown();
 
     // Scope guard: non-tty stdout leaves stdin in the poll set.
     int pipeFds[2];
     if (::pipe(pipeFds) != 0 || ::dup2(pipeFds[1], STDOUT_FILENO) < 0)
-      _exit(18);
+      UserSocketOps::coverageExit(18);
     {
       BinaryStdioConsole pipedOut;
       pipedOut.setup();
       if (pipedOut.getInputPollFds() !=
           vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
-        _exit(19);
+        UserSocketOps::coverageExit(19);
       }
     }
     ::close(pipeFds[0]);
@@ -147,32 +153,33 @@ TEST_CASE("StdioConsole handles /dev/tty stdin without spinning", "[Console]") {
 
     // Scope guard: write-only tty stdout leaves stdin in the poll set.
     const char* slaveName = ::ttyname(savedStdout);
-    if (!slaveName) _exit(20);
+    if (!slaveName) UserSocketOps::coverageExit(20);
     const int wronlyTty = ::open(slaveName, O_WRONLY);
-    if (wronlyTty < 0 || ::dup2(wronlyTty, STDOUT_FILENO) < 0) _exit(21);
+    if (wronlyTty < 0 || ::dup2(wronlyTty, STDOUT_FILENO) < 0)
+      UserSocketOps::coverageExit(21);
     if (wronlyTty != STDOUT_FILENO) ::close(wronlyTty);
     {
       BinaryStdioConsole writeOnlyOut;
       writeOnlyOut.setup();
       if (writeOnlyOut.getInputPollFds() !=
           vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
-        _exit(22);
+        UserSocketOps::coverageExit(22);
       }
     }
 
     // Scope guard: closed stdin is not a tty and stays in the poll set.
-    if (::dup2(savedStdout, STDOUT_FILENO) < 0) _exit(23);
+    if (::dup2(savedStdout, STDOUT_FILENO) < 0) UserSocketOps::coverageExit(23);
     ::close(STDIN_FILENO);
     {
       BinaryStdioConsole closedIn;
       closedIn.setup();
       if (closedIn.getInputPollFds() !=
           vector<int>{STDOUT_FILENO, STDIN_FILENO}) {
-        _exit(24);
+        UserSocketOps::coverageExit(24);
       }
     }
     ::close(savedStdout);
-    _exit(0);
+    UserSocketOps::coverageExit(0);
   }
 
   struct pollfd pfd = {masterFd, POLLIN, 0};

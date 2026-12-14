@@ -152,6 +152,7 @@ class EtPtyClient:
         et_bin: Path,
         etterminal_bin: Path,
         fifo_path: Path,
+        log_dir: Path,
         port: int,
         env: dict[str, str],
         use_dev_tty_stdin: bool,
@@ -160,6 +161,7 @@ class EtPtyClient:
         self.master_fd = -1
         self.proc: subprocess.Popen | None = None
         self.accumulated = ""
+        log_dir.mkdir(parents=True, exist_ok=True)
 
         master_fd, slave_fd = pty.openpty()
 
@@ -181,6 +183,7 @@ class EtPtyClient:
             str(et_bin),
             f"--terminal-path={etterminal_bin}",
             f"--serverfifo={fifo_path}",
+            f"--logdir={log_dir}",
             "--no-ssh-config",
             "--logtostdout",
             "--verbose=1",
@@ -396,6 +399,7 @@ def main() -> None:
                 et_bin=et_bin,
                 etterminal_bin=etterminal_bin,
                 fifo_path=fifo_path,
+                log_dir=log_dir / "client_pty",
                 port=port,
                 env=env,
                 use_dev_tty_stdin=False,
@@ -407,6 +411,7 @@ def main() -> None:
                 et_bin=et_bin,
                 etterminal_bin=etterminal_bin,
                 fifo_path=fifo_path,
+                log_dir=log_dir / "client_devtty",
                 port=port,
                 env=env,
                 use_dev_tty_stdin=True,
