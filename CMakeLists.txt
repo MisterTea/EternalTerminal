@@ -1177,6 +1177,24 @@ else(WIN32)
           RUN_SERIAL TRUE
       )
       add_test(
+        NAME et_idle_cpu_e2e
+        COMMAND
+          ${Python3_EXECUTABLE}
+          ${CMAKE_SOURCE_DIR}/test/system_tests/et_idle_cpu_e2e.py
+          --et $<TARGET_FILE:et>
+          --etserver $<TARGET_FILE:etserver>
+          --etterminal $<TARGET_FILE:etterminal>
+      )
+      set_tests_properties(
+        et_idle_cpu_e2e
+        PROPERTIES
+          SKIP_RETURN_CODE 77
+          TIMEOUT 60
+          LABELS "e2e;et;system"
+          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+          RUN_SERIAL TRUE
+      )
+      add_test(
         NAME x11_forwarding_e2e
         COMMAND
           ${Python3_EXECUTABLE}
