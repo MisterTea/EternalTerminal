@@ -1785,3 +1785,39 @@ TEST_CASE("PortForwardHandler createX11Source allocates loopback display",
   CHECK_FALSE(requests[0].destination().has_port());
 }
 #endif
+
+TEST_CASE(
+    "PortForwardHandler removes socketIdSourceHandlerMap entry on local close",
+    "[PortForwardHandler]") {
+  class InspectablePortForwardHandler : public PortForwardHandler {
+   public:
+    using PortForwardHandler::PortForwardHandler;
+    size_t sourceSocketMapSize() const {
+      return socketIdSourceHandlerMap.size();
+    }
+  };
+
+  auto networkHandler = make_shared<FakePortForwardSocketHandler>();
+  auto pipeHandler = make_shared<FakePortForwardSocketHandler>();
+  InspectablePortForwardHandler handler(networkHandler, pipeHandler);
+  const int listenFd = createHeldSource(handler, *networkHandler);
+
+  networkHandler->queueAccept(listenFd, 200);
+  vector<PortForwardDestinationRequest> requests;
+  vector<PortForwardData> dataToSend;
+  handler.update(&requests, &dataToSend, nullptr, /*peerConnected=*/true);
+  REQUIRE(requests.size() == 1);
+  answerDestinationRequest(handler, requests[0].fd(), 42);
+  REQUIRE(handler.sourceSocketMapSize() == 1);
+
+  // Local source closes (EOF): update() emits closed=true and must also drop
+  // the socketIdSourceHandlerMap entry without waiting for a peer echo.
+  networkHandler->queueRead(200, 0);
+  requests.clear();
+  dataToSend.clear();
+  handler.update(&requests, &dataToSend, nullptr, /*peerConnected=*/true);
+  REQUIRE(dataToSend.size() == 1);
+  CHECK(dataToSend[0].socketid() == 42);
+  CHECK(dataToSend[0].closed());
+  CHECK(handler.sourceSocketMapSize() == 0);
+}

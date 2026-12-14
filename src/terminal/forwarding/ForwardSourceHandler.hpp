@@ -63,9 +63,11 @@ class ForwardSourceHandler {
 
   /** @brief Reads the sockets named in `readyFds` (all of them when `nullptr`)
    * and stages `PortForwardData` for destinations.
+   * @param closedSocketIds Optional output for socket IDs closed and removed
+   *        during this update.
    * @return true if any socket was closed and dropped. */
-  bool update(vector<PortForwardData>* data,
-              const set<int>* readyFds = nullptr);
+  bool update(vector<PortForwardData>* data, const set<int>* readyFds = nullptr,
+              vector<int>* closedSocketIds = nullptr);
 
   /** @brief Returns true if an accepted socket is pending assignment. */
   bool hasUnassignedFd(int fd);

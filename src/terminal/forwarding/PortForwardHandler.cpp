@@ -86,10 +86,14 @@ void PortForwardHandler::update(vector<PortForwardDestinationRequest>* requests,
                                 vector<PortForwardData>* dataToSend,
                                 const set<int>* readyFds, bool peerConnected) {
   lock_guard<recursive_mutex> guard(handlerMutex);
+  vector<int> closedSourceSocketIds;
   for (auto& it : sourceHandlers) {
-    if (it->update(dataToSend, readyFds)) {
+    if (it->update(dataToSend, readyFds, &closedSourceSocketIds)) {
       ++forwardFdsGeneration;
     }
+  }
+  for (int socketId : closedSourceSocketIds) {
+    socketIdSourceHandlerMap.erase(socketId);
   }
   // Prune after expiry and before accepts can recycle an expired fd.
   prunePendingDestinations();

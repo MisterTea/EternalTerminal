@@ -192,6 +192,7 @@ void TerminalServer::run() {
       poller.setFds(watched, {}, *pending);
     }
     set<int> readyFds = poller.wait(100).readable;
+    reapFinishedThreads();
     expireUnclaimedResumes(std::chrono::steady_clock::now());
     for (int i : serverPortFds) {
       if (readyFds.count(i) != 0) {
@@ -212,12 +213,49 @@ void TerminalServer::run() {
   }
 
   shutdown();
+  vector<shared_ptr<thread>> remainingThreads;
   {
     lock_guard<std::mutex> guard(terminalThreadMutex);
     halt = true;
+    remainingThreads.swap(terminalThreads);
+    finishedTerminalThreadIds.clear();
   }
-  for (auto it : terminalThreads) {
-    it->join();
+  for (auto& it : remainingThreads) {
+    if (it->joinable()) {
+      it->join();
+    }
+  }
+}
+
+void TerminalServer::markCurrentThreadFinished() {
+  lock_guard<std::mutex> guard(terminalThreadMutex);
+  finishedTerminalThreadIds.insert(std::this_thread::get_id());
+}
+
+void TerminalServer::reapFinishedThreads() {
+  vector<shared_ptr<thread>> toJoin;
+  {
+    lock_guard<std::mutex> guard(terminalThreadMutex);
+    if (finishedTerminalThreadIds.empty()) {
+      return;
+    }
+    auto it = terminalThreads.begin();
+    while (it != terminalThreads.end()) {
+      const auto tid = (*it)->get_id();
+      auto finishedIt = finishedTerminalThreadIds.find(tid);
+      if (finishedIt != finishedTerminalThreadIds.end()) {
+        finishedTerminalThreadIds.erase(finishedIt);
+        toJoin.push_back(std::move(*it));
+        it = terminalThreads.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  for (auto& t : toJoin) {
+    if (t->joinable()) {
+      t->join();
+    }
   }
 }
 
@@ -893,6 +931,10 @@ void TerminalServer::runTerminal(
 
 void TerminalServer::handleConnection(
     shared_ptr<ServerClientConnection> serverClientState) {
+  struct ThreadExitGuard {
+    TerminalServer* server;
+    ~ThreadExitGuard() { server->markCurrentThreadFinished(); }
+  } exitGuard{this};
   std::optional<TerminalUserInfo> userInfo;
   bool terminalEof = false;
   try {
@@ -941,6 +983,7 @@ void TerminalServer::handleConnection(
 
 bool TerminalServer::newClient(
     shared_ptr<ServerClientConnection> serverClientState) {
+  reapFinishedThreads();
   lock_guard<std::mutex> guard(terminalThreadMutex);
   auto t = make_shared<thread>(&TerminalServer::handleConnection, this,
                                serverClientState);
@@ -954,6 +997,7 @@ bool TerminalServer::shouldResumeAsReturning(const string& clientId) {
 
 void TerminalServer::resumeClient(
     shared_ptr<ServerClientConnection> serverClientState) {
+  reapFinishedThreads();
   lock_guard<std::mutex> guard(terminalThreadMutex);
   shared_ptr<thread> t = shared_ptr<thread>(new thread(
       &TerminalServer::handleConnectionResume, this, serverClientState));
@@ -962,6 +1006,10 @@ void TerminalServer::resumeClient(
 
 void TerminalServer::handleConnectionResume(
     shared_ptr<ServerClientConnection> serverClientState) {
+  struct ThreadExitGuard {
+    TerminalServer* server;
+    ~ThreadExitGuard() { server->markCurrentThreadFinished(); }
+  } exitGuard{this};
   std::optional<TerminalUserInfo> userInfo;
   bool terminalEof = false;
   try {

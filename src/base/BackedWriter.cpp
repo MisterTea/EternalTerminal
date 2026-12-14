@@ -20,29 +20,32 @@ BackedWriterWriteState BackedWriter::write(Packet packet) {
 
   // If no socket and the data buffered since the disconnect exceeds the
   // limit, signal caller to wait
+  const int64_t projectedBytes =
+      packetMemoryBytes(packet.length() + crypto_secretbox_MACBYTES);
   if (socketFd < 0 &&
-      disconnectedBytes + packet.length() > DISCONNECT_BUFFER_BYTES) {
+      disconnectedBytes + projectedBytes > DISCONNECT_BUFFER_BYTES) {
     return BackedWriterWriteState::SKIPPED;
   }
 
   // Always encrypt and buffer first, even if no socket.
   // This allows data to be recovered on reconnect.
   packet.encrypt(cryptoHandler);
+  const int64_t entryBytes = packetMemoryBytes(packet);
 
   // Backup the buffer
   backupBuffer.push_front(packet);
-  backupSize += packet.length();
+  backupSize += entryBytes;
   sequenceNumber++;
   // Cleanup old values (only when connected - never drop data when
   // disconnected)
   while (socketFd >= 0 && backupSize > MAX_BACKUP_BYTES) {
-    backupSize -= backupBuffer.back().length();
+    backupSize -= packetMemoryBytes(backupBuffer.back());
     backupBuffer.pop_back();
   }
 
   // If no socket, data is buffered for later recovery
   if (socketFd < 0) {
-    disconnectedBytes += packet.length();
+    disconnectedBytes += entryBytes;
     disconnectedPackets++;
     return BackedWriterWriteState::BUFFERED_ONLY;
   }
@@ -143,7 +146,7 @@ void BackedWriter::revive(int newSocketFd) {
   // Trim as a connected write would, so a quick reconnect and disconnect
   // cannot stack another disconnect buffer on an untrimmed backup.
   while (backupSize > MAX_BACKUP_BYTES) {
-    backupSize -= backupBuffer.back().length();
+    backupSize -= packetMemoryBytes(backupBuffer.back());
     backupBuffer.pop_back();
   }
 }

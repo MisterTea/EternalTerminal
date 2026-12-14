@@ -241,7 +241,8 @@ void ForwardSourceHandler::expireUnassignedFds() {
 }
 
 bool ForwardSourceHandler::update(vector<PortForwardData>* data,
-                                  const set<int>* readyFds) {
+                                  const set<int>* readyFds,
+                                  vector<int>* closedSocketIds) {
   // The remote peer decides whether destination responses ever arrive.
   expireUnassignedFds();
   if (socksDynamic) {
@@ -343,6 +344,9 @@ bool ForwardSourceHandler::update(vector<PortForwardData>* data,
   for (auto& it : socketsToRemove) {
     socketFdMap.erase(it);
     socketWriteFdMap.erase(it);
+    if (closedSocketIds != nullptr) {
+      closedSocketIds->push_back(it);
+    }
   }
   return !socketsToRemove.empty();
 }
