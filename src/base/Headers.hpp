@@ -666,14 +666,14 @@ inline void HandleTerminate() {
 }
 
 inline void InterruptSignalHandler(int signum) {
-  CLOG(INFO, "stdout") << endl
+  CLOG(INFO, "stderr") << endl
                        << "Got interrupt (perhaps ctrl+c?): " << signum
                        << ".  Exiting." << endl;
   ::exit(signum);
 }
 
 inline void TerminateSignalHandler(int signum) {
-  CLOG(INFO, "stdout") << endl
+  CLOG(INFO, "stderr") << endl
                        << "Got terminate signal: " << signum << ".  Exiting."
                        << endl;
   ::exit(signum);

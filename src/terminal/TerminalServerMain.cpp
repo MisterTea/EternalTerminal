@@ -36,7 +36,7 @@ int TerminalServerMain(
   WinsockContext winsockContext;
   // Setup easylogging configurations
   el::Configurations defaultConf = LogHandler::setupLogHandler(&argc, &argv);
-  LogHandler::setupStdoutLogger();
+  LogHandler::setupConsoleLoggers();
 
   et::HandleTerminate();
 

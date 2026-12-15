@@ -569,12 +569,12 @@ inline char* ssh_path_expand_escape(struct Options* options, const char* s) {
 
   r = ssh_path_expand_tilde(s);
   if (r == NULL) {
-    CLOG(INFO, "stdout") << "error" << endl;
+    CLOG(INFO, "stderr") << "error" << endl;
     return NULL;
   }
 
   if (strlen(r) > MAX_BUF_SIZE) {
-    CLOG(INFO, "stdout") << "string to expand too long" << endl;
+    CLOG(INFO, "stderr") << "string to expand too long" << endl;
     free(r);
     return NULL;
   }
@@ -626,20 +626,20 @@ inline char* ssh_path_expand_escape(struct Options* options, const char* s) {
         }
         break;
       default:
-        CLOG(INFO, "stdout") << "Wrong escape sequence detected" << endl;
+        CLOG(INFO, "stderr") << "Wrong escape sequence detected" << endl;
         free(r);
         return NULL;
     }
 
     if (x == NULL) {
-      CLOG(INFO, "stdout") << "error" << endl;
+      CLOG(INFO, "stderr") << "error" << endl;
       free(r);
       return NULL;
     }
 
     i += strlen(x);
     if (i >= MAX_BUF_SIZE) {
-      CLOG(INFO, "stdout") << "String too long" << endl;
+      CLOG(INFO, "stderr") << "String too long" << endl;
       free(x);
       free(r);
       return NULL;
@@ -1071,12 +1071,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_HOST:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         q = strdup(static_cast<const char*>(value));
         if (q == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
         p = strchr(q, '@');
@@ -1088,7 +1088,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
           options->host = strdup(p + 1);
           if (options->host == NULL) {
             SAFE_FREE(q);
-            CLOG(INFO, "stdout") << "error" << endl;
+            CLOG(INFO, "stderr") << "error" << endl;
             return -1;
           }
 
@@ -1096,7 +1096,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
           options->username = strdup(q);
           SAFE_FREE(q);
           if (options->username == NULL) {
-            CLOG(INFO, "stdout") << "error" << endl;
+            CLOG(INFO, "stderr") << "error" << endl;
             return -1;
           }
         } else {
@@ -1106,12 +1106,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_PORT:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int* x = (int*)value;
         if (*x < 1 || *x > 65535) {
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
 
@@ -1121,12 +1121,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_PORT_STR:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         q = strdup(v);
         if (q == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
         errno = 0;
@@ -1134,7 +1134,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
         if (q == p || p == NULL || *p != '\0' || errno == ERANGE || i < 1 ||
             i > 65535) {
           SAFE_FREE(q);
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
         SAFE_FREE(q);
@@ -1148,17 +1148,17 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       if (v == NULL) {
         q = ssh_get_local_username();
         if (q == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
         options->username = q;
       } else if (v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else { /* username provided */
         options->username = strdup(static_cast<const char*>(value));
         if (options->username == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1167,12 +1167,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       v = static_cast<const char*>(value);
       SAFE_FREE(options->ProxyJump);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else { /* ProxyJump provided */
         options->ProxyJump = strdup(static_cast<const char*>(value));
         if (options->ProxyJump == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1183,28 +1183,28 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       if (v == NULL) {
         options->knownhosts = ssh_path_expand_escape(options, "%d/known_hosts");
         if (options->knownhosts == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       } else if (v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         options->knownhosts = strdup(v);
         if (options->knownhosts == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
       break;
     case SSH_OPTIONS_TIMEOUT:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         long* x = (long*)value;
         if (*x < 0) {
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
 
@@ -1213,12 +1213,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_SSH1:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int* x = (int*)value;
         if (*x < 0) {
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
 
@@ -1227,12 +1227,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_SSH2:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int* x = (int*)value;
         if (*x < 0) {
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
 
@@ -1241,7 +1241,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_STRICTHOSTKEYCHECK:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int* x = (int*)value;
@@ -1253,7 +1253,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_PROXYCOMMAND:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         SAFE_FREE(options->ProxyCommand);
@@ -1271,13 +1271,13 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_GSSAPI_SERVER_IDENTITY:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         SAFE_FREE(options->gss_server_identity);
         options->gss_server_identity = strdup(v);
         if (options->gss_server_identity == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1285,20 +1285,20 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_GSSAPI_CLIENT_IDENTITY:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         SAFE_FREE(options->gss_client_identity);
         options->gss_client_identity = strdup(v);
         if (options->gss_client_identity == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
       break;
     case SSH_OPTIONS_GSSAPI_DELEGATE_CREDENTIALS:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int x = *(int*)value;
@@ -1308,7 +1308,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_FORWARDAGENT:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         int x = *(int*)value;
@@ -1318,13 +1318,13 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_IDENTITYAGENT:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         SAFE_FREE(options->identity_agent);
         options->identity_agent = strdup(v);
         if (options->identity_agent == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1333,7 +1333,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_REMOTEFORWARD: {
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       }
       string spec = sshForwardArgumentsToTunnelSpec(v);
@@ -1351,12 +1351,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_DYNAMICFORWARD: {
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       }
       string spec = normalizeSshListenToken(v);
       if (spec.empty()) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       }
       try {
@@ -1388,12 +1388,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
     case SSH_OPTIONS_SETENV:
       v = static_cast<const char*>(value);
       if (v == NULL || v[0] == '\0') {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         char* setenv_entry = strdup(v);
         if (setenv_entry == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
 
@@ -1408,12 +1408,12 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_SERVERALIVEINTERVAL:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         long* x = (long*)value;
         if (*x < 0) {
-          CLOG(INFO, "stdout") << "invalid error" << endl;
+          CLOG(INFO, "stderr") << "invalid error" << endl;
           return -1;
         }
         options->server_alive_interval = *x & 0xffffffff;
@@ -1421,7 +1421,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_CLEARALLFORWARDINGS:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         options->clear_all_forwardings = (*(int*)value) ? 1 : 0;
@@ -1429,7 +1429,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_EXITONFORWARDFAILURE:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         options->exit_on_forward_failure = (*(int*)value) ? 1 : 0;
@@ -1437,7 +1437,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       break;
     case SSH_OPTIONS_BATCHMODE:
       if (value == NULL) {
-        CLOG(INFO, "stdout") << "invalid error" << endl;
+        CLOG(INFO, "stderr") << "invalid error" << endl;
         return -1;
       } else {
         options->batch_mode = (*(int*)value) ? 1 : 0;
@@ -1451,7 +1451,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       } else {
         options->remote_command = strdup(v);
         if (options->remote_command == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1464,7 +1464,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       } else {
         options->control_master = strdup(v);
         if (options->control_master == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1477,7 +1477,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       } else {
         options->control_path = strdup(v);
         if (options->control_path == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
@@ -1490,14 +1490,14 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
       } else {
         options->control_persist = strdup(v);
         if (options->control_persist == NULL) {
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
       }
       break;
 
     default:
-      CLOG(INFO, "stdout") << "Unknown ssh option" << endl;
+      CLOG(INFO, "stderr") << "Unknown ssh option" << endl;
       return -1;
       break;
   }
@@ -1674,7 +1674,7 @@ static int ssh_config_parse_line(const char* targethost,
 
   x = s = strdup(line);
   if (s == NULL) {
-    CLOG(INFO, "stdout") << "error reading file" << endl;
+    CLOG(INFO, "stderr") << "error reading file" << endl;
     return -1;
   }
 
@@ -1810,7 +1810,7 @@ static int ssh_config_parse_line(const char* targethost,
         b = strdup(p);
         if (b == NULL) {
           SAFE_FREE(x);
-          CLOG(INFO, "stdout") << "error" << endl;
+          CLOG(INFO, "stderr") << "error" << endl;
           return -1;
         }
         i = 0;
@@ -1994,7 +1994,7 @@ static int ssh_config_parse_line(const char* targethost,
       LOG(INFO) << "unsupported config line: " << string(line) << ", ignored";
       break;
     default:
-      CLOG(INFO, "stdout") << "parse error" << endl;
+      CLOG(INFO, "stderr") << "parse error" << endl;
       SAFE_FREE(x);
       return -1;
       break;

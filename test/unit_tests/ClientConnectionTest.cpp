@@ -697,6 +697,55 @@ TEST_CASE("ClientConnection surfaces handshake failures",
   handler->close(fds[1]);
 }
 
+TEST_CASE("ClientConnection reports handshake errors on stderr",
+          "[ClientConnection]") {
+  // In -T/-W sessions stdout carries the remote command's bytes.
+  auto handler = make_shared<SocketPairHandler>();
+  int fds[2];
+  REQUIRE(createTestSocketPair(fds) == 0);
+  handler->queueConnectFd(fds[0]);
+  ClientConnection conn(handler, SocketEndpoint(), "untrusted-client",
+                        "abcdefghijklmnopqrstuvwxzy123456");
+  std::thread server([&]() {
+    handler->readProto<ConnectRequest>(fds[1], true);
+    ConnectResponse response;
+    response.set_status(INVALID_KEY);
+    response.set_error("reject");
+    handler->writeProto(fds[1], response, true);
+  });
+
+  struct StreamSave {
+    ~StreamSave() { reset(); }
+    void reset() {
+      if (savedOut) {
+        std::cout.rdbuf(savedOut);
+      }
+      if (savedErr) {
+        std::cerr.rdbuf(savedErr);
+      }
+      savedOut = nullptr;
+      savedErr = nullptr;
+    }
+    std::ostringstream out;
+    std::ostringstream err;
+    std::streambuf* savedOut = std::cout.rdbuf(out.rdbuf());
+    std::streambuf* savedErr = std::cerr.rdbuf(err.rdbuf());
+  };
+
+  StreamSave streams;
+  const bool connected = conn.connect();
+  el::Loggers::flushAll();
+  streams.reset();
+  server.join();
+  conn.shutdown();
+  handler->close(fds[1]);
+
+  REQUIRE_FALSE(connected);
+  const string message = "Error connecting to server";
+  REQUIRE(streams.out.str().find(message) == string::npos);
+  REQUIRE(streams.err.str().find(message) != string::npos);
+}
+
 TEST_CASE("ClientConnection reports an unavailable endpoint",
           "[ClientConnection]") {
   auto handler = make_shared<SocketPairHandler>();

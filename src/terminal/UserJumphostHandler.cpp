@@ -99,13 +99,13 @@ void UserJumphostHandler::run() {
             if (jumpclient->readPacket(&initialResponsePacket)) {
               if (initialResponsePacket.getHeader() !=
                   EtPacketType::INITIAL_RESPONSE) {
-                CLOG(INFO, "stdout") << "Error: Missing initial response\n";
+                CLOG(INFO, "stderr") << "Error: Missing initial response\n";
                 STFATAL << "Missing initial response!";
               }
               auto initialResponse = stringToProto<InitialResponse>(
                   initialResponsePacket.getPayload());
               if (initialResponse.has_error()) {
-                CLOG(INFO, "stdout") << "Error initializing connection: "
+                CLOG(INFO, "stderr") << "Error initializing connection: "
                                      << initialResponse.error() << endl;
                 throw std::runtime_error("Error initializing connection: " +
                                          initialResponse.error());
@@ -126,7 +126,7 @@ void UserJumphostHandler::run() {
       }
     } catch (const runtime_error& err) {
       LOG(INFO) << "Could not make initial connection to dst server";
-      CLOG(INFO, "stdout") << "Could not make initial connection to "
+      CLOG(INFO, "stderr") << "Could not make initial connection to "
                            << dstSocketEndpoint << ": " << err.what() << endl;
       std::ostringstream oss;
       oss << "Could not make initial connection to " << dstSocketEndpoint
@@ -213,7 +213,7 @@ void UserJumphostHandler::run() {
       }
     } catch (const runtime_error& re) {
       STERROR << "Error: " << re.what();
-      CLOG(INFO, "stdout") << "Connection closing because of error: "
+      CLOG(INFO, "stderr") << "Connection closing because of error: "
                            << re.what() << endl;
       run = false;
     }

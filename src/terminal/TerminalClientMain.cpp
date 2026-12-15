@@ -152,14 +152,14 @@ bool ping(SocketEndpoint socketEndpoint,
 void reportUnreachable(const SocketEndpoint& endpoint,
                        const shared_ptr<SocketHandler>& socketHandler) {
   const string reason = socketHandler->getLastConnectError();
-  CLOG(INFO, "stdout") << "Could not reach the ET server: " << endpoint.name()
+  CLOG(INFO, "stderr") << "Could not reach the ET server: " << endpoint.name()
                        << ":" << endpoint.port()
                        << (reason.empty() ? "" : ": " + reason) << endl;
 }
 
 void handleParseException(std::exception& e, cxxopts::Options& options) {
-  CLOG(INFO, "stdout") << "Exception: " << e.what() << "\n" << endl;
-  CLOG(INFO, "stdout") << options.help({}) << endl;
+  CLOG(INFO, "stderr") << "Exception: " << e.what() << "\n" << endl;
+  CLOG(INFO, "stderr") << options.help({}) << endl;
 }
 
 template <class T, class DefaultT>
@@ -185,7 +185,7 @@ bool deleteSavedSession(const string& name) {
     deleteSession(name);
     return true;
   } catch (const std::exception& e) {
-    CLOG(INFO, "stdout") << "Warning: Could not delete saved session '" << name
+    CLOG(INFO, "stderr") << "Warning: Could not delete saved session '" << name
                          << "': " << e.what() << endl;
     return false;
   }
@@ -207,7 +207,7 @@ string displayTitle(const string& title) {
 }
 
 void printSessionCandidate(const SessionInfo& session) {
-  CLOG(INFO, "stdout") << "  " << session.name << " ["
+  CLOG(INFO, "stderr") << "  " << session.name << " ["
                        << displayTitle(session.title) << "] (" << session.host
                        << ":" << session.port << ")" << endl;
 }
@@ -269,7 +269,7 @@ optional<SessionInfo> resolveSavedSession(const string& query) {
       return matches.front();
     }
     if (matches.size() > 1) {
-      CLOG(INFO, "stdout") << "Multiple saved sessions match '" << query
+      CLOG(INFO, "stderr") << "Multiple saved sessions match '" << query
                            << "':" << endl;
       for (const auto& candidate : matches) {
         printSessionCandidate(candidate);
@@ -278,7 +278,7 @@ optional<SessionInfo> resolveSavedSession(const string& query) {
     }
   }
 
-  CLOG(INFO, "stdout") << "No saved session named '" << query << "'" << endl;
+  CLOG(INFO, "stderr") << "No saved session named '" << query << "'" << endl;
   for (const auto& candidate : savedSessions) {
     printSessionCandidate(candidate);
   }
@@ -372,7 +372,7 @@ AttachResult attachSavedSession(
     if (string(err.what()) == TerminalClient::INVALID_SESSION_CONNECT_ERROR) {
       return AttachResult::INVALID_SESSION;
     }
-    CLOG(INFO, "stdout") << "Could not attach to session '" << name
+    CLOG(INFO, "stderr") << "Could not attach to session '" << name
                          << "': " << err.what() << endl;
     return AttachResult::FAILED;
   }
@@ -406,7 +406,7 @@ KillResult killSavedSession(const SessionInfo& session) {
         /*maxConnectAttempts=*/3,
         /*resumeSavedSession=*/true);
     if (!client.killSession(15)) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "The server did not confirm termination of session '"
           << session.name << "'" << endl;
       return KillResult::FAILED;
@@ -415,7 +415,7 @@ KillResult killSavedSession(const SessionInfo& session) {
     if (string(err.what()) == TerminalClient::INVALID_SESSION_CONNECT_ERROR) {
       return KillResult::INVALID_SESSION;
     }
-    CLOG(INFO, "stdout") << "Could not kill session '" << session.name
+    CLOG(INFO, "stderr") << "Could not kill session '" << session.name
                          << "': " << err.what() << endl;
     return KillResult::FAILED;
   }
@@ -506,7 +506,7 @@ int TerminalClientMain(int argc, char** argv,
 
   // Setup easylogging configurations
   el::Configurations defaultConf = LogHandler::setupLogHandler(&argc, &argv);
-  LogHandler::setupStdoutLogger();
+  LogHandler::setupConsoleLoggers();
 
   et::HandleTerminate();
 
@@ -546,7 +546,7 @@ int TerminalClientMain(int argc, char** argv,
   try {
     muxParse = parseMuxCliOptions(argc, argv);
   } catch (const std::exception& ex) {
-    CLOG(INFO, "stdout") << "Exception: " << ex.what() << endl;
+    CLOG(INFO, "stderr") << "Exception: " << ex.what() << endl;
     return 1;
   }
   MuxOptions muxOptions = muxParse.options;
@@ -761,7 +761,7 @@ int TerminalClientMain(int argc, char** argv,
     // -O control commands talk only to an existing master socket.
     if (!muxOptions.ctlCommand.empty()) {
       if (muxOptions.controlPath.empty()) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "-O requires ControlPath (-S or -o ControlPath=...)" << endl;
         return 1;
       }
@@ -769,7 +769,7 @@ int TerminalClientMain(int argc, char** argv,
       if (muxOptions.ctlCommand == "forward" ||
           muxOptions.ctlCommand == "cancel") {
         if (!ctl.connect()) {
-          CLOG(INFO, "stdout")
+          CLOG(INFO, "stderr")
               << "Control socket connect failed: " << muxOptions.controlPath
               << endl;
           return 1;
@@ -779,7 +779,7 @@ int TerminalClientMain(int argc, char** argv,
                                   result, options, "tunnel", ""),
                               muxParse.ssh.localForwards);
         if (tunnel_arg.empty()) {
-          CLOG(INFO, "stdout") << "-O " << muxOptions.ctlCommand
+          CLOG(INFO, "stderr") << "-O " << muxOptions.ctlCommand
                                << " requires -L or --tunnel" << endl;
           return 1;
         }
@@ -792,7 +792,7 @@ int TerminalClientMain(int argc, char** argv,
                         ? ctl.openForward(fwd, &error)
                         : ctl.closeForward(fwd, &error);
           if (!ok) {
-            CLOG(INFO, "stdout") << error << endl;
+            CLOG(INFO, "stderr") << error << endl;
             rc = 1;
           }
         }
@@ -808,7 +808,7 @@ int TerminalClientMain(int argc, char** argv,
       }
       MuxClient passenger(muxOptions.controlPath);
       if (!passenger.connect()) {
-        CLOG(INFO, "stdout") << "Failed to attach to ControlPath "
+        CLOG(INFO, "stderr") << "Failed to attach to ControlPath "
                              << muxOptions.controlPath << endl;
         return 1;
       }
@@ -821,7 +821,7 @@ int TerminalClientMain(int argc, char** argv,
           MuxOpenForwardRequest fwd = muxForwardFromTunnel(pfsr);
           string error;
           if (!passenger.openForward(fwd, &error)) {
-            CLOG(INFO, "stdout")
+            CLOG(INFO, "stderr")
                 << "Mux open forward failed: " << error << endl;
             return 1;
           }
@@ -832,7 +832,7 @@ int TerminalClientMain(int argc, char** argv,
           result.count("command") ? result["command"].as<string>() : "");
       if (remoteCommandConflictsWithNoCommand(muxParse.ssh.noRemoteCommand,
                                               command)) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "-N cannot be combined with a remote command" << endl;
         return 1;
       }
@@ -845,7 +845,7 @@ int TerminalClientMain(int argc, char** argv,
       if (!passenger.newSession(command, wantTty, STDIN_FILENO, STDOUT_FILENO,
                                 STDERR_FILENO, &sessionId, &error,
                                 &exitStatus)) {
-        CLOG(INFO, "stdout") << "Mux new session failed: " << error << endl;
+        CLOG(INFO, "stderr") << "Mux new session failed: " << error << endl;
         return 1;
       }
 #else
@@ -854,7 +854,7 @@ int TerminalClientMain(int argc, char** argv,
       string error;
       if (!passenger.newSession(command, wantTty, -1, -1, -1, &sessionId,
                                 &error, &exitStatus)) {
-        CLOG(INFO, "stdout") << "Mux new session failed: " << error << endl;
+        CLOG(INFO, "stderr") << "Mux new session failed: " << error << endl;
         return 1;
       }
 #endif
@@ -869,7 +869,7 @@ int TerminalClientMain(int argc, char** argv,
     if (result.count("kill") &&
         (result.count("name") || result.count("attach") ||
          result.count("list") || result.count("host"))) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "--kill takes a saved session name; it cannot be combined with "
              "--name, --attach, --list, or a host"
           << endl;
@@ -879,7 +879,7 @@ int TerminalClientMain(int argc, char** argv,
     if (result.count("no-persist") &&
         (result.count("name") || result.count("attach") ||
          result.count("kill"))) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "--no-persist cannot be combined with --name, --attach, or "
              "--kill"
           << endl;
@@ -903,7 +903,7 @@ int TerminalClientMain(int argc, char** argv,
 
     if (result.count("attach") &&
         (result.count("name") || result.count("host"))) {
-      CLOG(INFO, "stdout") << "--attach takes a session name; it cannot be "
+      CLOG(INFO, "stderr") << "--attach takes a session name; it cannot be "
                               "combined with --name or a host"
                            << endl;
       return 1;
@@ -914,7 +914,7 @@ int TerminalClientMain(int argc, char** argv,
          result.count("jumphost") || muxParse.ssh.jumpHostSet ||
          !muxParse.ssh.localForwards.empty() ||
          !muxParse.ssh.remoteForwards.empty())) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "--attach cannot be combined with port forwarding "
              "(--tunnel, -r, -L, -R, -D), --forward-ssh-agent, or a jumphost "
              "(-j/-J); reconnect without --attach to establish forwarding or "
@@ -925,7 +925,7 @@ int TerminalClientMain(int argc, char** argv,
 
     if (remotePtyDisabled(muxParse.ssh) &&
         (result.count("name") || result.count("attach"))) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "-T/--no-pty sessions are not saved and cannot be named or "
              "reattached; drop --name/--attach"
           << endl;
@@ -937,7 +937,7 @@ int TerminalClientMain(int argc, char** argv,
         result.count("command") ? result["command"].as<string>() : "");
     if (remoteCommandConflictsWithNoCommand(muxParse.ssh.noRemoteCommand,
                                             earlyCommand)) {
-      CLOG(INFO, "stdout") << "-N cannot be combined with a remote command"
+      CLOG(INFO, "stderr") << "-N cannot be combined with a remote command"
                            << endl;
       return 1;
     }
@@ -976,12 +976,12 @@ int TerminalClientMain(int argc, char** argv,
     if (muxParse.ssh.background && result.count("host") && !result.count("G")) {
       int notifyPipe[2] = {-1, -1};
       if (pipe(notifyPipe) != 0) {
-        CLOG(INFO, "stdout") << "Failed to background: pipe failed" << endl;
+        CLOG(INFO, "stderr") << "Failed to background: pipe failed" << endl;
         return 1;
       }
       pid_t pid = fork();
       if (pid < 0) {
-        CLOG(INFO, "stdout") << "Failed to background: fork failed" << endl;
+        CLOG(INFO, "stderr") << "Failed to background: fork failed" << endl;
         return 1;
       }
       if (pid > 0) {
@@ -1014,7 +1014,7 @@ int TerminalClientMain(int argc, char** argv,
         return 0;
       }
       if (killResult == KillResult::FAILED) {
-        CLOG(INFO, "stdout") << "Session '" << session->name
+        CLOG(INFO, "stderr") << "Session '" << session->name
                              << "' was not removed; retry --kill or delete "
                                 "~/.et/sessions/"
                              << session->name << " manually" << endl;
@@ -1048,7 +1048,7 @@ int TerminalClientMain(int argc, char** argv,
           /*consoleOverride=*/nullptr, /*drive=*/nullptr, hooks.onClientReady);
       if (attachResult == AttachResult::INVALID_SESSION) {
         deleteSavedSession(attachName);
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Session '" << attachName << "' is no longer running on "
             << session->host << endl;
         return 1;
@@ -1067,16 +1067,16 @@ int TerminalClientMain(int argc, char** argv,
 
     // Parse command-line argument
     if (!result.count("host")) {
-      CLOG(INFO, "stdout") << "Missing host to connect to" << endl;
-      CLOG(INFO, "stdout") << options.help({}) << endl;
-      return 0;
+      CLOG(INFO, "stderr") << "Missing host to connect to" << endl;
+      CLOG(INFO, "stderr") << options.help({}) << endl;
+      return 1;
     }
     string host_arg = result["host"].as<std::string>();
     ParsedEtDestination parsedDestination;
     try {
       parsedDestination = parseEtDestinationHost(host_arg);
     } catch (const std::logic_error&) {
-      CLOG(INFO, "stdout") << "Invalid host positional arg: " << host_arg
+      CLOG(INFO, "stderr") << "Invalid host positional arg: " << host_arg
                            << endl;
       return 1;
     }
@@ -1106,7 +1106,7 @@ int TerminalClientMain(int argc, char** argv,
       jumphost.clear();
     }
     if (result.count("ssh-config") && result.count("no-ssh-config")) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "--ssh-config and --no-ssh-config are mutually exclusive" << endl;
       return 1;
     }
@@ -1115,14 +1115,14 @@ int TerminalClientMain(int argc, char** argv,
       sshConfigPath = result["ssh-config"].as<string>();
       if (sshConfigPath != "none" &&
           !std::filesystem::path(sshConfigPath).is_absolute()) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "--ssh-config must be an absolute path or 'none': "
             << sshConfigPath << endl;
         return 1;
       }
       if (sshConfigPath != "none" &&
           !SshSetupHandler::IsSshConfigPathSafeForProxyJump(sshConfigPath)) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "--ssh-config must contain only ASCII letters, digits, '/', "
 #ifdef WIN32
                "'\\\\', ':', "
@@ -1143,7 +1143,7 @@ int TerminalClientMain(int argc, char** argv,
           readableFile = configFile.good();
         }
         if (!readableFile) {
-          CLOG(INFO, "stdout")
+          CLOG(INFO, "stderr")
               << "--ssh-config must name a readable, non-symlink regular file"
               << endl;
           return 1;
@@ -1157,26 +1157,26 @@ int TerminalClientMain(int argc, char** argv,
         result, options, "keepalive", MAX_CLIENT_KEEP_ALIVE_DURATION);
     if (keepaliveDuration < 1 ||
         keepaliveDuration > MAX_CLIENT_KEEP_ALIVE_DURATION) {
-      CLOG(INFO, "stdout") << "Keep-alive duration must between 1 and "
+      CLOG(INFO, "stderr") << "Keep-alive duration must between 1 and "
                            << MAX_CLIENT_KEEP_ALIVE_DURATION << " seconds"
                            << endl;
-      CLOG(INFO, "stdout") << options.help({}) << endl;
-      return 0;
+      CLOG(INFO, "stderr") << options.help({}) << endl;
+      return 1;
     }
 
     optional<int> disconnectTimeoutMinutes;
     if (result.count("disconnect-timeout")) {
       int minutes = result["disconnect-timeout"].as<int>();
       if (minutes < 0) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "--disconnect-timeout must be a non-negative number of minutes"
             << endl;
-        CLOG(INFO, "stdout") << options.help({}) << endl;
+        CLOG(INFO, "stderr") << options.help({}) << endl;
         return 1;
       }
       if (minutes > std::numeric_limits<int>::max() / 60) {
-        CLOG(INFO, "stdout") << "--disconnect-timeout is too large" << endl;
-        CLOG(INFO, "stdout") << options.help({}) << endl;
+        CLOG(INFO, "stderr") << "--disconnect-timeout is too large" << endl;
+        CLOG(INFO, "stderr") << options.help({}) << endl;
         return 1;
       }
       disconnectTimeoutMinutes = minutes;
@@ -1198,11 +1198,11 @@ int TerminalClientMain(int argc, char** argv,
     if (result.count("name")) {
       sessionName = result["name"].as<string>();
       if (!isValidSessionName(sessionName)) {
-        CLOG(INFO, "stdout") << "Invalid session name: " << sessionName << endl;
+        CLOG(INFO, "stderr") << "Invalid session name: " << sessionName << endl;
         return 1;
       }
 #ifdef WIN32
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "Warning: Session persistence is unavailable on Windows until "
              "owner-only credential storage is configured"
           << endl;
@@ -1211,7 +1211,7 @@ int TerminalClientMain(int argc, char** argv,
       try {
         namedSession = loadSession(sessionName);
       } catch (const std::exception& e) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Warning: Named session storage is unavailable: " << e.what()
             << ". Continuing without saving this session." << endl;
         sessionName.clear();
@@ -1235,7 +1235,7 @@ int TerminalClientMain(int argc, char** argv,
     if (result.count("o")) {
       for (const auto& sessionOption : result["o"].as<std::vector<string>>()) {
         if (!applySessionOption(&sshConfigOptions, sessionOption)) {
-          CLOG(INFO, "stdout")
+          CLOG(INFO, "stderr")
               << "Invalid -o option: " << sessionOption << endl;
           return 1;
         }
@@ -1278,7 +1278,7 @@ int TerminalClientMain(int argc, char** argv,
     if (muxParse.ssh.sshPortSet) {
       int sshPort = muxParse.ssh.sshPort;
       if (ssh_options_set(&sshConfigOptions, SSH_OPTIONS_PORT, &sshPort) != 0) {
-        CLOG(INFO, "stdout") << "Invalid sshd port: " << sshPort << endl;
+        CLOG(INFO, "stderr") << "Invalid sshd port: " << sshPort << endl;
         return 1;
       }
     }
@@ -1354,7 +1354,7 @@ int TerminalClientMain(int argc, char** argv,
 
     if (is_jumphost) {
       if (namedSession) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Session '" << sessionName
             << "' cannot be reattached through a jumphost because the saved "
                "record does not contain jumphost metadata; use --attach "
@@ -1363,7 +1363,7 @@ int TerminalClientMain(int argc, char** argv,
         return 1;
       }
       if (!result.count("no-persist")) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Warning: Sessions using a jumphost are not saved because the "
                "saved record does not contain jumphost metadata"
             << endl;
@@ -1373,7 +1373,7 @@ int TerminalClientMain(int argc, char** argv,
                !remotePtyDisabled(muxParse.ssh)) {
       // Neither --attach nor a restarted etserver can resume a -T stream.
 #ifdef WIN32
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "Warning: Session persistence is unavailable on Windows until "
              "owner-only credential storage is configured"
           << endl;
@@ -1383,7 +1383,7 @@ int TerminalClientMain(int argc, char** argv,
     }
 
     if (forwardingRequested && !sessionName.empty()) {
-      CLOG(INFO, "stdout")
+      CLOG(INFO, "stderr")
           << "Warning: Saved-session reattach restores the shell but does "
              "not recreate port or SSH agent forwarding"
           << endl;
@@ -1403,9 +1403,9 @@ int TerminalClientMain(int argc, char** argv,
     const string commandOptionsError =
         remoteCommandOptionsError(muxParse.ssh, command, !stdioForward.empty());
     if (!commandOptionsError.empty()) {
-      CLOG(INFO, "stdout") << commandOptionsError << endl;
+      CLOG(INFO, "stderr") << commandOptionsError << endl;
       if (noPty && command.empty()) {
-        CLOG(INFO, "stdout") << options.help({}) << endl;
+        CLOG(INFO, "stderr") << options.help({}) << endl;
       }
       return 1;
     }
@@ -1438,7 +1438,7 @@ int TerminalClientMain(int argc, char** argv,
     std::function<void(TerminalClient&)> driveCtl;
     if (controlConsole) {
 #ifdef WIN32
-      CLOG(INFO, "stdout") << "--ctl is not supported on Windows" << endl;
+      CLOG(INFO, "stderr") << "--ctl is not supported on Windows" << endl;
       return 1;
 #else
       ctlName = sessionName.empty()
@@ -1459,7 +1459,7 @@ int TerminalClientMain(int argc, char** argv,
           ctlSocketPath = control_paths::socketPathForName(ctlName);
         }
       } catch (const std::exception& e) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Could not prepare control socket: " << e.what() << endl;
         return 1;
       }
@@ -1484,7 +1484,7 @@ int TerminalClientMain(int argc, char** argv,
       }
       if (namedSession->host != socketEndpoint.name() ||
           namedSession->port != socketEndpoint.port()) {
-        CLOG(INFO, "stdout") << "session " << sessionName << " is saved for "
+        CLOG(INFO, "stderr") << "session " << sessionName << " is saved for "
                              << namedSession->host << ":" << namedSession->port
                              << "; use --attach " << sessionName
                              << " or a different --name" << endl;
@@ -1503,7 +1503,7 @@ int TerminalClientMain(int argc, char** argv,
       }
 
       deleteSavedSession(sessionName);
-      CLOG(INFO, "stdout") << "Session '" << sessionName
+      CLOG(INFO, "stderr") << "Session '" << sessionName
                            << "' is no longer running; creating a fresh session"
                            << endl;
     }
@@ -1632,7 +1632,7 @@ int TerminalClientMain(int argc, char** argv,
       } catch (const std::exception& se) {
         LOG(WARNING) << "Could not save session '" << sessionName
                      << "': " << se.what();
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Warning: Could not save session '" << sessionName
             << "': this connection will not be recoverable "
                "after the client exits"
@@ -1670,7 +1670,7 @@ int TerminalClientMain(int argc, char** argv,
       }
       char ok = 1;
       if (::write(backgroundWriteFd, &ok, 1) != 1) {
-        CLOG(INFO, "stdout") << "Failed to detach background client" << endl;
+        CLOG(INFO, "stderr") << "Failed to detach background client" << endl;
       }
       ::close(backgroundWriteFd);
       backgroundWriteFd = -1;
@@ -1686,7 +1686,7 @@ int TerminalClientMain(int argc, char** argv,
         muxMaster->start();
         LOG(INFO) << "ControlMaster listening on " << muxOptions.controlPath;
       } catch (const std::exception& ex) {
-        CLOG(INFO, "stdout")
+        CLOG(INFO, "stderr")
             << "Failed to start ControlMaster: " << ex.what() << endl;
         return 1;
       }
@@ -1746,11 +1746,11 @@ int TerminalClientMain(int argc, char** argv,
     exitCode = 1;
   } catch (const std::exception& error) {
     LOG(INFO) << "Failed to set up or run the session";
-    CLOG(INFO, "stdout") << error.what() << endl;
+    CLOG(INFO, "stderr") << error.what() << endl;
     exitCode = 1;
   } catch (...) {
     LOG(INFO) << "Failed to set up or run the session";
-    CLOG(INFO, "stdout") << "Unknown error setting up or running the session"
+    CLOG(INFO, "stderr") << "Unknown error setting up or running the session"
                          << endl;
     exitCode = 1;
   }

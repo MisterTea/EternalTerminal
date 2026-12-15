@@ -50,7 +50,7 @@ optional<pair<string, string>> parseIdPasskey(const string& output) {
 
 [[noreturn]] void failSshSetup(const string& message) {
   // The ssh command and server output can both contain an id/passkey pair.
-  CLOG(INFO, "stdout") << message << endl;
+  CLOG(INFO, "stderr") << message << endl;
   throw runtime_error(message);
 }
 

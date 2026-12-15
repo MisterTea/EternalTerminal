@@ -32,10 +32,14 @@ class LogHandler {
   static void rolloutHandler(const char* filename, std::size_t size);
 
   /**
-   * @brief Reconfigures the easylogging stdout logger so it just writes
+   * @brief Configures the "stdout" and "stderr" loggers so they just write
    * messages.
+   *
+   * CLOG(..., "stdout") is program output. CLOG(..., "stderr") is for
+   * diagnostics: it goes to the user's stderr, even after setupLogFiles has
+   * redirected stderr into a log file.
    */
-  static void setupStdoutLogger();
+  static void setupConsoleLoggers();
 
   /**
    * @brief Writes subprocess stderr onto the terminal captured before stderr
@@ -45,6 +49,13 @@ class LogHandler {
    * to the current stderr itself.
    */
   static bool forwardSubprocessStderr(const char* data, size_t len);
+
+  /**
+   * @brief Writes onto the user's stderr: the terminal captured before stderr
++   * was redirected into a log file (the log also gets a copy), or std::cerr
++   * when stderr was never redirected.
+   */
+  static void writeUserStderr(const char* data, size_t len);
 
   /**
    * @brief Closes the terminal stderr saved for forwardSubprocessStderr.

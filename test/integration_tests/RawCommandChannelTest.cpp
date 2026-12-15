@@ -217,3 +217,104 @@ TEST_CASE("Raw command channel: separate streams and no shell ; exit inject",
   ::remove(sideFile.c_str());
   test::removeTempDir(pipeDirectory);
 }
+
+#ifndef WIN32
+// `et -T` carries arbitrary bytes, so 0x03/0x1a/0x1c in stdin are data, not a
+// Ctrl+C/Z/\ that should flush pending output. A program speaking a binary
+// protocol over the pipe would otherwise lose bytes and desynchronize.
+TEST_CASE("Raw command channel: interrupt bytes in stdin keep stdout intact",
+          "[RawCommandChannel][Integration]") {
+  auto serverSocketHandler = make_shared<PipeSocketHandler>();
+  auto routerSocketHandler = make_shared<PipeSocketHandler>();
+  auto clientSocketHandler = make_shared<PipeSocketHandler>();
+  auto clientPipeSocketHandler = make_shared<PipeSocketHandler>();
+  auto consoleSocketHandler = make_shared<PipeSocketHandler>();
+
+  string pipeDirectory = test::makeTempDir("et_raw_interrupt");
+  SocketEndpoint routerEndpoint;
+  routerEndpoint.set_name(pipeDirectory + "/router");
+  SocketEndpoint serverEndpoint;
+  serverEndpoint.set_name(pipeDirectory + "/server");
+
+  shared_ptr<TerminalServer> server(
+      new TerminalServer(serverSocketHandler, serverEndpoint,
+                         routerSocketHandler, routerEndpoint));
+  thread serverThread([server]() { server->run(); });
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+
+  // Enough output that the client always has a backlog queued for stdout.
+  const size_t floodBytes = 4 * 1024 * 1024;
+  // Reading stdin to EOF keeps the session up until the test closes it.
+  const string command = "head -c " + to_string(floodBytes) +
+                         " /dev/zero; printf END; cat >/dev/null; true";
+
+  auto fakeSubprocessUtils = make_shared<FakeSubprocessUtils>();
+  auto sshSetupHandler = make_shared<FakeSshSetupHandler>(fakeSubprocessUtils);
+  auto [id, passkey] = sshSetupHandler->SetupSsh(
+      "", "localhost", "localhost", 2022, "", "", false, 0, "", "", {});
+
+  auto seedTerm = make_shared<FakeUserTerminal>(routerSocketHandler);
+  auto uth = make_shared<UserTerminalHandler>(
+      routerSocketHandler, seedTerm, true, routerEndpoint, id + "/" + passkey);
+  thread uthThread([uth]() { uth->run(); });
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+
+  auto fakeConsole = make_shared<FakeConsole>(consoleSocketHandler);
+  shared_ptr<TerminalClient> terminalClient(new TerminalClient(
+      clientSocketHandler, clientPipeSocketHandler, serverEndpoint, id, passkey,
+      fakeConsole, false, "", "", false, "", MAX_CLIENT_KEEP_ALIVE_DURATION, {},
+      true /* noPty */, command));
+  thread clientThread(
+      [terminalClient, command]() { terminalClient->run(command, false); });
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (std::chrono::steady_clock::now() < deadline &&
+         !fakeConsole->isSetup()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  REQUIRE(fakeConsole->isSetup());
+
+  const string expected = string(floodBytes, '\0') + "END";
+  string received;
+  auto lastKey = std::chrono::steady_clock::now();
+  auto lastData = lastKey;
+  // Dropped output never arrives, so give up once it stops coming.
+  while (std::chrono::steady_clock::now() < deadline &&
+         std::chrono::steady_clock::now() - lastData <
+             std::chrono::seconds(5) &&
+         received.size() < expected.size()) {
+    if (std::chrono::steady_clock::now() - lastKey >
+        std::chrono::milliseconds(2)) {
+      fakeConsole->simulateKeystrokes(string("\x03\x1a\x1c", 3));
+      lastKey = std::chrono::steady_clock::now();
+    }
+    const string chunk = fakeConsole->readAvailableTerminalData(64 * 1024);
+    if (chunk.empty()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } else {
+      lastData = std::chrono::steady_clock::now();
+    }
+    received += chunk;
+  }
+
+  terminalClient->shutdown();
+  if (clientThread.joinable()) {
+    clientThread.join();
+  }
+  uth->shutdown();
+  if (uthThread.joinable()) {
+    uthThread.join();
+  }
+  server->shutdown();
+  if (serverThread.joinable()) {
+    serverThread.join();
+  }
+  ::remove((pipeDirectory + "/router").c_str());
+  ::remove((pipeDirectory + "/server").c_str());
+  test::removeTempDir(pipeDirectory);
+
+  REQUIRE(received.size() == expected.size());
+  REQUIRE(received == expected);
+}
+#endif
