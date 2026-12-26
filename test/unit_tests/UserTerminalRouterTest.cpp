@@ -485,4 +485,53 @@ TEST_CASE("UserTerminalRouter reclaims silent registrations",
 
   testEndpoint.cleanup(socketHandler);
 }
+
+TEST_CASE("UserTerminalRouter defers closing claimed fds until released",
+          "[UserTerminalRouter]") {
+  auto socketHandler = std::make_shared<CountingPipeSocketHandler>();
+  RouterEndpoint testEndpoint;
+  SocketEndpoint routerEndpoint;
+  routerEndpoint.set_name(testEndpoint.path);
+  InspectableUserTerminalRouter router(socketHandler, routerEndpoint);
+
+  const string key = key32("owner-key");
+  auto connection =
+      make_shared<ServerClientConnection>(socketHandler, "term", -1, key);
+
+  IdKeyPair accepted;
+  int fdOwner = registerFakeTerminal(socketHandler, router, routerEndpoint,
+                                     "term", key, true, &accepted);
+  REQUIRE(accepted.id == "term");
+
+  const auto claimed = router.claimInfoForConnection(connection);
+  REQUIRE(claimed.has_value());
+  const int oldRouterFd = claimed->fd();
+  REQUIRE(oldRouterFd == router.terminalFd("term"));
+
+  // Peer disconnects and re-registers while the pump still holds oldRouterFd.
+  socketHandler->close(fdOwner);
+  int fdReplacement = registerFakeTerminal(
+      socketHandler, router, routerEndpoint, "term", key, true, &accepted);
+  REQUIRE(accepted.id == "term");
+  const int newRouterFd = router.terminalFd("term");
+  REQUIRE(newRouterFd != oldRouterFd);
+  REQUIRE_FALSE(router.isCurrentRegistration("term", oldRouterFd));
+  // oldRouterFd must remain open until the pump releases its claim.
+  REQUIRE(socketHandler->closeCount(oldRouterFd) == 0);
+
+  router.releaseTerminal(oldRouterFd);
+  REQUIRE(socketHandler->closeCount(oldRouterFd) == 1);
+
+  // Removing a claimed registration also defers close until release.
+  const auto claimedNew = router.claimInfoForConnection(connection);
+  REQUIRE(claimedNew.has_value());
+  REQUIRE(claimedNew->fd() == newRouterFd);
+  REQUIRE(router.removeTerminal("term", newRouterFd));
+  REQUIRE(socketHandler->closeCount(newRouterFd) == 0);
+  router.releaseTerminal(newRouterFd);
+  REQUIRE(socketHandler->closeCount(newRouterFd) == 1);
+
+  socketHandler->close(fdReplacement);
+  testEndpoint.cleanup(socketHandler);
+}
 #endif
