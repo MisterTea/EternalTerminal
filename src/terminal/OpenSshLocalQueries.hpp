@@ -249,7 +249,7 @@ inline bool applySessionOption(Options* options, const string& option) {
   }
   if (keyLower == "setenv") {
     bool any = false;
-    for (const string& assignment : split_setenv_assignments(value)) {
+    for (const string& assignment : split_config_words(value)) {
       if (ssh_options_set(options, SSH_OPTIONS_SETENV, assignment.c_str()) !=
           0) {
         return false;

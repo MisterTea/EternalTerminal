@@ -185,6 +185,9 @@ struct Options {
   char* control_master;
   char* control_path;
   char* control_persist;
+  // "Match final" blocks apply in a second pass over the configuration.
+  bool want_final_pass;
+  bool final_pass;
 };
 
 // Free all allocated fields in an Options struct
@@ -259,13 +262,13 @@ static enum ssh_config_opcode_e ssh_config_get_opcode(char* keyword) {
 }
 
 /**
- * @brief Splits SetEnv arguments into NAME=VALUE assignments like OpenSSH's
+ * @brief Splits the arguments of a keyword into words like OpenSSH's
  * argv_split(): blanks separate words, quotes may start anywhere in a word and
  * are removed (so `TERM="xterm-256color"` yields `TERM=xterm-256color`), a
  * backslash escapes a quote, a backslash or a space, and an unquoted '#' at the
  * start of a word ends the line.
  */
-static vector<string> split_setenv_assignments(const string& line) {
+static vector<string> split_config_words(const string& line) {
   vector<string> words;
   size_t pos = 0;
   while (pos < line.size()) {
@@ -1056,6 +1059,14 @@ inline void removeSendEnvPatterns(Options* options, const string& pattern) {
   options->send_env.swap(kept);
 }
 
+/** @brief Appends @p value unless an earlier line or pass already did. */
+template <typename T>
+inline void add_config_value(vector<T>* values, const T& value) {
+  if (std::find(values->begin(), values->end(), value) == values->end()) {
+    values->push_back(value);
+  }
+}
+
 inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
                            const void* value) {
   const char* v;
@@ -1341,11 +1352,10 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
         LOG(INFO) << "forward requires a listen address and a target: " << v;
         return -1;
       }
-      if (type == SSH_OPTIONS_LOCALFORWARD) {
-        options->local_forwards.push_back(spec);
-      } else {
-        options->remote_forwards.push_back(spec);
-      }
+      add_config_value(type == SSH_OPTIONS_LOCALFORWARD
+                           ? &options->local_forwards
+                           : &options->remote_forwards,
+                       spec);
       break;
     }
     case SSH_OPTIONS_DYNAMICFORWARD: {
@@ -1365,7 +1375,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
         LOG(INFO) << "invalid DynamicForward listen spec: " << v;
         return -1;
       }
-      options->dynamic_forwards.push_back(spec);
+      add_config_value(&options->dynamic_forwards, spec);
       break;
     }
     case SSH_OPTIONS_SENDENV: {
@@ -1381,7 +1391,7 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
         }
         removeSendEnvPatterns(options, v + 1);
       } else {
-        options->send_env.emplace_back(v);
+        add_config_value(&options->send_env, string(v));
       }
       break;
     }
@@ -1400,7 +1410,8 @@ inline int ssh_options_set(struct Options* options, enum ssh_options_e type,
         char* eq_pos = strchr(setenv_entry, '=');
         if (eq_pos) {
           *eq_pos = '\0';
-          options->env_vars.push_back(make_pair(setenv_entry, eq_pos + 1));
+          add_config_value(&options->env_vars,
+                           pair<string, string>(setenv_entry, eq_pos + 1));
         }
 
         SAFE_FREE(setenv_entry);
@@ -1660,6 +1671,162 @@ static std::string resolveIncludePath(const std::string& includePath,
   return (fs::path(fileDir) / path).lexically_normal().generic_string();
 }
 
+/**
+ * @brief Expands the percent tokens of a "Match exec" command.
+ *
+ * Returns nullopt for a token et has no value for.
+ */
+static optional<string> expand_match_exec(const string& command,
+                                          const struct Options* options,
+                                          const string& original_host,
+                                          const string& host,
+                                          const string& local_user) {
+  string expanded;
+  for (size_t i = 0; i < command.size(); i++) {
+    if (command[i] != '%') {
+      expanded += command[i];
+      continue;
+    }
+    i++;
+    switch (i < command.size() ? command[i] : '\0') {
+      case '%':
+        expanded += '%';
+        break;
+      case 'h':
+      case 'k': /* HostKeyAlias is not parsed, its default is the host */
+        expanded += host;
+        break;
+      case 'n':
+        expanded += original_host;
+        break;
+      case 'p':
+        expanded += to_string(options->port ? options->port : 22);
+        break;
+      case 'r':
+        expanded += options->username ? options->username : local_user;
+        break;
+      case 'u':
+        expanded += local_user;
+        break;
+      case 'd': {
+        char* home = ssh_get_user_home_dir();
+        expanded += home ? home : "";
+        SAFE_FREE(home);
+        break;
+      }
+#ifndef WIN32
+      case 'i':
+        expanded += to_string(getuid());
+        break;
+#endif
+      case 'l':
+      case 'L': {
+        char name[NI_MAXHOST] = "";
+        if (gethostname(name, sizeof(name) - 1) != 0) {
+          return nullopt;
+        }
+        const string local_host = name;
+        expanded += command[i] == 'l'
+                        ? local_host
+                        : local_host.substr(0, local_host.find('.'));
+        break;
+      }
+      default:
+        return nullopt;
+    }
+  }
+  return expanded;
+}
+
+/**
+ * @brief Decides whether a Match line applies, like OpenSSH's match_cfg_line().
+ *
+ * Every criterion has to hold. The command of an "exec" criterion only runs
+ * when the criteria in front of it hold. "final" asks for the second pass, the
+ * only one where it holds. Criteria that et cannot evaluate leave the block
+ * out, whether negated or not.
+ */
+static bool match_line_applies(struct Options* options, const char* targethost,
+                               const string& line) {
+  const vector<string> words = split_config_words(line);
+  const string original_host = targethost ? targethost : "";
+  const string host = options->host ? options->host : original_host;
+  char* local_name = ssh_get_local_username();
+  const string local_user = local_name ? local_name : "";
+  SAFE_FREE(local_name);
+
+  auto matches = [](const string& value, const string& patterns,
+                    bool ignore_case) {
+    char* lower = ssh_lowercase(value.c_str());
+    const int result = match_pattern_list(
+        ignore_case ? lower : value.c_str(), patterns.c_str(),
+        static_cast<unsigned int>(patterns.size()), ignore_case);
+    SAFE_FREE(lower);
+    return result == 1;
+  };
+
+  bool applies = !words.empty();
+  for (size_t i = 0; i < words.size(); i++) {
+    string criterion = words[i];
+    const bool negated = criterion[0] == '!';
+    if (negated) {
+      criterion.erase(0, 1);
+    }
+    /* The argument is the next word, or follows an equals sign */
+    optional<string> argument;
+    const size_t equals = criterion.find('=');
+    if (equals != string::npos) {
+      argument = criterion.substr(equals + 1);
+      criterion.resize(equals);
+    }
+    const char* name = criterion.c_str();
+
+    bool holds;
+    if (strcasecmp(name, "all") == 0) {
+      holds = true;
+    } else if (strcasecmp(name, "canonical") == 0 ||
+               strcasecmp(name, "final") == 0) {
+      holds = options->final_pass;
+      if (strcasecmp(name, "final") == 0 && !negated) {
+        options->want_final_pass = true;
+      }
+    } else {
+      if (!argument && i + 1 < words.size()) {
+        argument = words[++i];
+      }
+      if (!argument || argument->empty()) {
+        LOG(INFO) << "missing argument for Match " << criterion << ", ignored";
+        return false;
+      }
+      if (strcasecmp(name, "host") == 0) {
+        holds = matches(host, *argument, true);
+      } else if (strcasecmp(name, "originalhost") == 0) {
+        holds = matches(original_host, *argument, true);
+      } else if (strcasecmp(name, "user") == 0) {
+        holds = matches(options->username ? options->username : local_user,
+                        *argument, false);
+      } else if (strcasecmp(name, "localuser") == 0) {
+        holds = matches(local_user, *argument, false);
+      } else if (strcasecmp(name, "exec") == 0) {
+        const optional<string> command = expand_match_exec(
+            *argument, options, original_host, host, local_user);
+        if (!command) {
+          LOG(INFO) << "unsupported token in Match exec " << *argument
+                    << ", ignored";
+          return false;
+        }
+        holds = applies && et::RunShellCommand(*command) == 0;
+      } else {
+        LOG(INFO) << "unsupported Match criterion: " << criterion
+                  << ", ignored";
+        return false;
+      }
+    }
+    applies = applies && holds != negated;
+  }
+  return applies;
+}
+
 static int ssh_config_parse_line(const char* targethost,
                                  struct Options* options, const char* line,
                                  unsigned int count, int* parsing, int seen[],
@@ -1774,10 +1941,7 @@ static int ssh_config_parse_line(const char* targethost,
       }
       break;
     case SOC_MATCH:
-      i = ssh_config_parse_line(targethost, options, s, count, parsing, seen,
-                                fileDir);
-      SAFE_FREE(x);
-      return i;
+      *parsing = match_line_applies(options, targethost, s) ? 1 : 0;
       break;
     case SOC_PORT:
       if (options->port == 0) {
@@ -1936,7 +2100,7 @@ static int ssh_config_parse_line(const char* targethost,
       // NAME=VALUE must stay one token. The generic tokenizer treats '=' as a
       // delimiter, which would keep only the name.
       if (*parsing && s != nullptr) {
-        for (const string& assignment : split_setenv_assignments(s)) {
+        for (const string& assignment : split_config_words(s)) {
           ssh_options_set(options, SSH_OPTIONS_SETENV, assignment.c_str());
         }
       }
@@ -2043,4 +2207,23 @@ inline int parse_ssh_config_file(const char* targethost,
   }
   infile.close();
   return 0;
+}
+
+/**
+ * @brief Reads the configuration files in order of precedence, twice when a
+ * "Match final" block asks for it. The first value of a keyword wins.
+ */
+inline void parse_ssh_config_files(const char* targethost,
+                                   struct Options* options,
+                                   const vector<string>& filenames) {
+  int seen[SOC_END - SOC_UNSUPPORTED] = {0};
+  for (const string& filename : filenames) {
+    parse_ssh_config_file(targethost, options, filename, seen);
+  }
+  if (options->want_final_pass) {
+    options->final_pass = true;
+    for (const string& filename : filenames) {
+      parse_ssh_config_file(targethost, options, filename, seen);
+    }
+  }
 }

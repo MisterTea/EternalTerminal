@@ -436,21 +436,19 @@ void parseSelectedSshConfig(const string& host, Options* options,
   if (sshConfigPath == "none") {
     return;
   }
+  // User before system configuration, whose values only fill the gaps.
+  vector<string> files;
   if (!sshConfigPath.empty()) {
-    parse_ssh_config_file(host.c_str(), options, sshConfigPath);
-    return;
+    files.push_back(sshConfigPath);
+  } else {
+    char* homeDir = ssh_get_user_home_dir();
+    if (homeDir != NULL) {
+      files.push_back(string(homeDir) + USER_SSH_CONFIG_PATH);
+      free(homeDir);
+    }
+    files.push_back(SYSTEM_SSH_CONFIG_PATH);
   }
-
-  // Share seen[] across user then system so first-wins (user over system),
-  // including explicit zero/"no" values that look unset on Options alone.
-  int seen[SOC_END - SOC_UNSUPPORTED] = {0};
-  char* homeDir = ssh_get_user_home_dir();
-  if (homeDir != NULL) {
-    parse_ssh_config_file(host.c_str(), options,
-                          string(homeDir) + USER_SSH_CONFIG_PATH, seen);
-    free(homeDir);
-  }
-  parse_ssh_config_file(host.c_str(), options, SYSTEM_SSH_CONFIG_PATH, seen);
+  parse_ssh_config_files(host.c_str(), options, files);
 }
 
 // Resolve a host alias via SSH config lookup
@@ -1185,6 +1183,10 @@ int TerminalClientMain(int argc, char** argv,
     if (!noSshConfig) {
       ssh_options_set(&sshConfigOptions, SSH_OPTIONS_HOST,
                       destinationHost.c_str());
+      if (!username.empty()) {
+        // "Match user" compares with the login name of the command line.
+        ssh_options_set(&sshConfigOptions, SSH_OPTIONS_USER, username.c_str());
+      }
       parseSelectedSshConfig(destinationHost, &sshConfigOptions, sshConfigPath);
       if (sshConfigOptions.host) {
         LOG(INFO) << "Parsed ssh config file, connecting to "
