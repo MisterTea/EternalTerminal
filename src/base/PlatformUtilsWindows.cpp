@@ -150,6 +150,15 @@ void WriteToStdStream(int stdFd, const char* buf, size_t count) {
   }
 }
 
+int RunShellCommand(const string& command) {
+  // An empty command, which fails, stands in for text that is not UTF-8.
+  std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter("", L"");
+  // The parentheses keep cmd.exe from stripping quotes and apply the
+  // redirection to the whole command.
+  return _wsystem(
+      (L"(" + converter.from_bytes(command) + L") <NUL >NUL").c_str());
+}
+
 bool ConsoleKeyEventHasInput(const KEY_EVENT_RECORD& key) {
   if (!key.bKeyDown) {
     return false;

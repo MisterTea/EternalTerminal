@@ -38,6 +38,33 @@ void WriteToStdStream(int stdFd, const char* buf, size_t count) {
   RawSocketUtils::writeAll(stdFd, buf, count);
 }
 
+int RunShellCommand(const string& command) {
+  const char* shell = getenv("SHELL");
+  if (shell == nullptr || shell[0] == '\0') {
+    shell = _PATH_BSHELL;
+  }
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    const int devnull = ::open("/dev/null", O_RDWR);
+    if (devnull < 0 || ::dup2(devnull, STDIN_FILENO) < 0 ||
+        ::dup2(devnull, STDOUT_FILENO) < 0) {
+      ::_exit(127);
+    }
+    ::execl(shell, shell, "-c", command.c_str(), nullptr);
+    ::_exit(127);
+  }
+  if (pid < 0) {
+    return -1;
+  }
+  int status = 0;
+  while (::waitpid(pid, &status, 0) == -1) {
+    if (errno != EINTR) {
+      return -1;
+    }
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
 bool GetPeerCredentials(int fd, uid_t* uid, gid_t* gid) {
 #ifdef __linux__
   struct ucred cred;

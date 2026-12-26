@@ -624,10 +624,10 @@ void TerminalServer::runTerminal(
     }
     if (!terminalRouter->isCurrentRegistration(serverClientState->getId(),
                                                terminalFd)) {
-      // UserTerminalRouter::acceptNewConnection closes the superseded pipe
-      // immediately when a live terminal re-registers. FdPoller skips closed
-      // descriptors (EBADF), so without this check the pump would keep looping
-      // on a dead fd and never hand the client off to the replacement pump.
+      // UserTerminalRouter::acceptNewConnection supersedes the old pipe when a
+      // live terminal re-registers (deferring close until this pump releases
+      // it). Exit promptly so the client hands off to the replacement pump even
+      // if terminalFd is not currently being polled.
       LOG(INFO) << "Terminal registration superseded for "
                 << serverClientState->getId();
       terminalEof = true;
@@ -940,6 +940,15 @@ void TerminalServer::handleConnection(
     TerminalServer* server;
     ~ThreadExitGuard() { server->markCurrentThreadFinished(); }
   } exitGuard{this};
+  struct TerminalClaimGuard {
+    shared_ptr<UserTerminalRouter> router;
+    int fd = -1;
+    ~TerminalClaimGuard() {
+      if (fd >= 0) {
+        router->releaseTerminal(fd);
+      }
+    }
+  } claimGuard{terminalRouter};
   std::optional<TerminalUserInfo> userInfo;
   bool terminalEof = false;
   try {
@@ -968,7 +977,10 @@ void TerminalServer::handleConnection(
                                to_string(int(packet.getHeader())));
     }
     InitialPayload payload = stringToProto<InitialPayload>(packet.getPayload());
-    userInfo = terminalRouter->tryGetInfoForConnection(serverClientState);
+    userInfo = terminalRouter->claimInfoForConnection(serverClientState);
+    if (userInfo) {
+      claimGuard.fd = userInfo->fd();
+    }
     if (!userInfo) {
       LOG(ERROR) << "Client failed to bind to terminal router";
     } else if (payload.jumphost()) {
@@ -1015,10 +1027,22 @@ void TerminalServer::handleConnectionResume(
     TerminalServer* server;
     ~ThreadExitGuard() { server->markCurrentThreadFinished(); }
   } exitGuard{this};
+  struct TerminalClaimGuard {
+    shared_ptr<UserTerminalRouter> router;
+    int fd = -1;
+    ~TerminalClaimGuard() {
+      if (fd >= 0) {
+        router->releaseTerminal(fd);
+      }
+    }
+  } claimGuard{terminalRouter};
   std::optional<TerminalUserInfo> userInfo;
   bool terminalEof = false;
   try {
-    userInfo = terminalRouter->tryGetInfoForConnection(serverClientState);
+    userInfo = terminalRouter->claimInfoForConnection(serverClientState);
+    if (userInfo) {
+      claimGuard.fd = userInfo->fd();
+    }
     if (!userInfo) {
       LOG(ERROR) << "Resuming client failed to bind to terminal router";
     } else {

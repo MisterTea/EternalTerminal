@@ -23,6 +23,14 @@ optional<string> GetAccountUsername();
  */
 void WriteToStdStream(int stdFd, const char* buf, size_t count);
 
+/**
+ * @brief Runs @p command in the user's shell ($SHELL on Unix, cmd.exe on
+ * Windows) with stdin and stdout on the null device, and waits for it.
+ *
+ * @return the exit status, or -1 if the command did not run or was killed.
+ */
+int RunShellCommand(const string& command);
+
 #ifdef WIN32
 /**
  * @brief Whether a console key record carries a character to forward.

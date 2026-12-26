@@ -151,11 +151,12 @@ IdKeyPair UserTerminalRouter::registerTerminal(int terminalFd,
       }
       // Replace a registration whose pipe is dead; a live owner wins.
       // MSG_PEEK tests for EOF without consuming terminal data.
+      const int oldFd = idInfoMap.at(tui.id()).fd();
       char peek;
-      const int alive = recv(idInfoMap.at(tui.id()).fd(), &peek, 1, MSG_PEEK);
+      const int alive = recv(oldFd, &peek, 1, MSG_PEEK);
       if (alive == 0) {
         LOG(INFO) << "Replacing dead terminal registration for " << tui.id();
-        socketHandler->close(idInfoMap.at(tui.id()).fd());
+        closeOrDeferLocked(oldFd);
         idInfoMap.erase(tui.id());
         idInfoMap.insert(std::make_pair(tui.id(), tui));
       } else {
@@ -177,6 +178,17 @@ IdKeyPair UserTerminalRouter::registerTerminal(int terminalFd,
   return IdKeyPair({"", ""});
 }
 
+void UserTerminalRouter::closeOrDeferLocked(int fd) {
+  if (activeTerminalFds.find(fd) != activeTerminalFds.end()) {
+    // A session pump still uses this fd; defer close until it releases the
+    // claim so we do not race with epoll_ctl/kevent/read or let the OS recycle
+    // the fd number under the pump.
+    supersededTerminalFds.insert(fd);
+  } else {
+    socketHandler->close(fd);
+  }
+}
+
 std::optional<TerminalUserInfo> UserTerminalRouter::tryGetInfoForConnection(
     const shared_ptr<ServerClientConnection>& serverClientState) {
   lock_guard<recursive_mutex> guard(routerMutex);
@@ -196,6 +208,31 @@ std::optional<TerminalUserInfo> UserTerminalRouter::tryGetInfoForConnection(
   return it->second;
 }
 
+std::optional<TerminalUserInfo> UserTerminalRouter::claimInfoForConnection(
+    const shared_ptr<ServerClientConnection>& serverClientState) {
+  lock_guard<recursive_mutex> guard(routerMutex);
+  auto info = tryGetInfoForConnection(serverClientState);
+  if (info) {
+    ++activeTerminalFds[info->fd()];
+  }
+  return info;
+}
+
+void UserTerminalRouter::releaseTerminal(int terminalFd) {
+  lock_guard<recursive_mutex> guard(routerMutex);
+  auto it = activeTerminalFds.find(terminalFd);
+  if (it == activeTerminalFds.end()) {
+    return;
+  }
+  if (--it->second > 0) {
+    return;
+  }
+  activeTerminalFds.erase(it);
+  if (supersededTerminalFds.erase(terminalFd) > 0) {
+    socketHandler->close(terminalFd);
+  }
+}
+
 void UserTerminalRouter::removeConnection(const TerminalUserInfo& userInfo) {
   lock_guard<recursive_mutex> guard(routerMutex);
   auto it = idInfoMap.find(userInfo.id());
@@ -203,7 +240,7 @@ void UserTerminalRouter::removeConnection(const TerminalUserInfo& userInfo) {
       it->second.passkey() != userInfo.passkey()) {
     return;
   }
-  socketHandler->close(it->second.fd());
+  closeOrDeferLocked(it->second.fd());
   idInfoMap.erase(it);
 }
 
@@ -226,7 +263,7 @@ bool UserTerminalRouter::removeTerminal(const string& id, int terminalFd) {
   if (it == idInfoMap.end() || it->second.fd() != terminalFd) {
     return false;
   }
-  socketHandler->close(terminalFd);
+  closeOrDeferLocked(terminalFd);
   idInfoMap.erase(it);
   return true;
 }
@@ -244,7 +281,7 @@ bool UserTerminalRouter::closeTerminal(const string& id) {
   } catch (const std::runtime_error& ex) {
     LOG(INFO) << "Failed to send TERMINAL_CLOSE to terminal: " << ex.what();
   }
-  socketHandler->close(terminalFd);
+  closeOrDeferLocked(terminalFd);
   idInfoMap.erase(it);
   return true;
 }
@@ -257,6 +294,11 @@ void UserTerminalRouter::shutdown() {
     socketHandler->close(it.second.fd());
   }
   idInfoMap.clear();
+  for (int fd : supersededTerminalFds) {
+    socketHandler->close(fd);
+  }
+  supersededTerminalFds.clear();
+  activeTerminalFds.clear();
   for (const auto& entry : pendingRegistrations) {
     socketHandler->close(entry.first);
   }

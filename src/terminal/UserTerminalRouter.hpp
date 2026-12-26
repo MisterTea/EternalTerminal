@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <optional>
+#include <unordered_set>
 
 #include "Headers.hpp"
 #include "PipeSocketHandler.hpp"
@@ -41,6 +42,20 @@ class UserTerminalRouter {
   std::optional<TerminalUserInfo> tryGetInfoForConnection(
       const shared_ptr<ServerClientConnection>& serverClientState);
 
+  /**
+   * @brief Like `tryGetInfoForConnection`, and marks the returned terminal fd
+   * as in use by a session pump so a concurrent re-registration defers closing
+   * it until `releaseTerminal` is called.
+   */
+  std::optional<TerminalUserInfo> claimInfoForConnection(
+      const shared_ptr<ServerClientConnection>& serverClientState);
+
+  /**
+   * @brief Releases a session pump's claim on `terminalFd`, closing it if it
+   * was superseded or removed while in use.
+   */
+  void releaseTerminal(int terminalFd);
+
   void removeConnection(const TerminalUserInfo& userInfo);
 
   /** @brief Returns the router-side socket handler used by this router. */
@@ -74,10 +89,15 @@ class UserTerminalRouter {
   unordered_map<int, PendingRegistration> pendingRegistrations;
   uint64_t pendingFdsGeneration = 0;
   IdKeyPair registerTerminal(int terminalFd, const Packet& packet);
+  void closeOrDeferLocked(int fd);
   /** @brief File descriptor used by external clients to reach the router. */
   int serverFd;
   /** @brief Terminal metadata registered by `handleConnection` clients. */
   unordered_map<string, TerminalUserInfo> idInfoMap;
+  /** @brief Active session pump claims per terminal fd. */
+  unordered_map<int, size_t> activeTerminalFds;
+  /** @brief Superseded or removed fds waiting for their last claim to drop. */
+  std::unordered_set<int> supersededTerminalFds;
   /** @brief Pipe handler used for communicating with router clients. */
   shared_ptr<PipeSocketHandler> socketHandler;
   /** @brief Synchronizes access to the router state. */
